@@ -3,6 +3,7 @@
 import { createClient } from "@/utils/supabase/server"
 import { getActiveOrgId } from "@/app/actions/org"
 import { logAuditAction } from "@/app/actions/audit"
+import { sendElksSms } from "@/lib/elks"
 import {
     MEMBERSHIP_SWISH_NUMBER,
     effectivePaidUntil,
@@ -11,8 +12,16 @@ import {
     formatSwishNumber,
     latestPayment,
     membershipDue,
+    membershipDueThroughPreviousMonth,
     swishPaymentUrl,
 } from "@/lib/payment-period"
+import {
+    PAYMENT_SMS_SENDER,
+    buildPaymentReceiptSms,
+    buildPaymentReminderSms,
+    isValidSmsSender,
+    normalizeSwedishMobile,
+} from "@/lib/sms"
 
 // --------------------------------------------------------
 // Get Resend config from app_settings (per organisation)
@@ -323,6 +332,7 @@ type ReminderFamily = {
     make_namn: string | null
     hustru_namn: string | null
     mail: string | null
+    mobil_nummer?: string | null
     make_manads_avgift?: number | null
     hustru_manads_avgift?: number | null
     registreringsdatum?: string | null
@@ -342,14 +352,14 @@ async function loadFamilyForReminder(
     familyId: string,
 ) {
     const full = `
-        familje_namn, make_namn, hustru_namn, mail,
+        familje_namn, make_namn, hustru_namn, mail, mobil_nummer,
         make_manads_avgift, hustru_manads_avgift, registreringsdatum,
         manuell_obetald, manuell_betalat_till,
         barn(namn, manads_avgift),
         betalningar(total_manads_avgift, betalat_till_datum, created_at)
     `
     const base = `
-        familje_namn, make_namn, hustru_namn, mail,
+        familje_namn, make_namn, hustru_namn, mail, mobil_nummer,
         make_manads_avgift, hustru_manads_avgift,
         barn(namn, manads_avgift),
         betalningar(total_manads_avgift, betalat_till_datum, created_at)
@@ -373,13 +383,105 @@ export async function sendPaymentReminderAction(params: {
     familyName: string
     makeNamn: string
     familyId: string
+    channel?: 'email' | 'sms' | 'both'
 }) {
+    const channel = params.channel ?? 'email'
+    const wantEmail = channel === 'email' || channel === 'both'
+    const wantSms = channel === 'sms' || channel === 'both'
     try {
         const supabase = await createClient()
-        const cfg = await getResendConfig()
+        const { data: { user } } = await supabase.auth.getUser()
+        if (!user) return { success: false, error: 'Ej inloggad', emailSent: false, smsSent: false }
         const orgId = await getActiveOrgId()
         const family = await loadFamilyForReminder(supabase, orgId, params.familyId)
         if (!family) throw new Error('Familjen hittades inte.')
+
+        const familyName = family.familje_namn || params.familyName
+        const greetingName = family.make_namn || family.hustru_namn || params.makeNamn || familyName
+        let emailSent = false
+        let smsSent = false
+        const problems: string[] = []
+
+        if (wantEmail) {
+            try {
+                const cfg = await getResendConfig()
+                const orgName = cfg.orgName
+                await sendReminderEmail({
+                    cfg,
+                    orgName,
+                    family,
+                    familyName,
+                    greetingName,
+                    recipientEmail: family.mail?.trim() || params.recipientEmail,
+                    familyId: params.familyId,
+                })
+                emailSent = true
+            } catch (err: any) {
+                problems.push(err.message ?? 'Mejlet kunde inte skickas.')
+            }
+        }
+
+        if (wantSms) {
+            try {
+                const mobile = normalizeSwedishMobile(family.mobil_nummer)
+                if (!mobile) throw new Error('Familjen har inget giltigt mobilnummer.')
+                const latest = latestPayment(family.betalningar ?? [])
+                const monthlyFee = familyMonthlyFee({ ...family, barn: family.barn ?? [] }) || Number(latest?.total_manads_avgift) || 0
+                const paidUntil = effectivePaidUntil({
+                    latestPaidUntil: latest?.betalat_till_datum ?? null,
+                    manuellObetald: family.manuell_obetald,
+                    manuellBetalatTill: family.manuell_betalat_till,
+                })
+                const due = membershipDueThroughPreviousMonth({
+                    monthlyFee,
+                    paidUntil,
+                    registeredOn: family.registreringsdatum,
+                })
+                if (due.amount <= 0 || due.months <= 0) {
+                    throw new Error('Det finns inget att betala till slutet av förra månaden.')
+                }
+                const text = buildPaymentReminderSms({ name: greetingName, due })
+                await sendElksSms({ from: PAYMENT_SMS_SENDER, to: mobile, message: text })
+                smsSent = true
+                await logEvent('sms_sent', 'family', params.familyId, {
+                    to: mobile,
+                    type: 'reminder',
+                    familje_namn: familyName,
+                    amount: due.amount,
+                    sender: PAYMENT_SMS_SENDER,
+                })
+            } catch (err: any) {
+                problems.push(err.message ?? 'SMS kunde inte skickas.')
+            }
+        }
+
+        if (!emailSent && !smsSent) {
+            return { success: false, error: problems[0] ?? 'Kunde inte skicka påminnelse.', emailSent, smsSent }
+        }
+        if (problems.length > 0) {
+            const sent = [
+                emailSent ? 'Mejlet skickades' : null,
+                smsSent ? 'SMS skickades' : null,
+            ].filter(Boolean).join('. ')
+            return { success: true, error: `${sent}. ${problems.join(' ')}`, emailSent, smsSent }
+        }
+        return { success: true, emailSent, smsSent }
+    } catch (err: any) {
+        return { success: false, error: err.message, emailSent: false, smsSent: false }
+    }
+}
+
+async function sendReminderEmail(input: {
+    cfg: Awaited<ReturnType<typeof getResendConfig>>
+    orgName: string
+    family: ReminderFamily
+    familyName: string
+    greetingName: string
+    recipientEmail: string
+    familyId: string
+}) {
+    const { cfg, family, familyName, greetingName, recipientEmail, familyId } = input
+    if (!recipientEmail) throw new Error('Familjen har ingen e-postadress.')
 
         const latest = latestPayment(family.betalningar ?? [])
         const monthlyFee = familyMonthlyFee({ ...family, barn: family.barn ?? [] }) || Number(latest?.total_manads_avgift) || 0
@@ -393,9 +495,6 @@ export async function sendPaymentReminderAction(params: {
             paidUntil,
             registeredOn: family.registreringsdatum,
         })
-        const familyName = family.familje_namn || params.familyName
-        const greetingName = family.make_namn || family.hustru_namn || params.makeNamn || familyName
-        const recipientEmail = family.mail?.trim() || params.recipientEmail
         const monthLabel = formatMembershipMonth(due.from)
         const amountLabel = `${due.amount.toLocaleString('sv-SE')} kr`
         const monthlyLabel = `${due.monthlyFee.toLocaleString('sv-SE')} kr`
@@ -515,7 +614,7 @@ export async function sendPaymentReminderAction(params: {
             text,
         })
 
-        await logEvent('email_sent', 'family', params.familyId, {
+        await logEvent('email_sent', 'family', familyId, {
             to: recipientEmail,
             type: 'reminder',
             familje_namn: familyName,
@@ -523,11 +622,6 @@ export async function sendPaymentReminderAction(params: {
             from_month: monthLabel,
             swish: MEMBERSHIP_SWISH_NUMBER,
         })
-
-        return { success: true }
-    } catch (err: any) {
-        return { success: false, error: err.message }
-    }
 }
 
 // --------------------------------------------------------
@@ -666,5 +760,117 @@ export async function sendMemberMailAction(input: {
         return { success: true as const, sent, failed, errors: errors.slice(0, 5) }
     } catch (err: any) {
         return { success: false as const, error: err.message ?? 'Kunde inte skicka utskicket.', sent: 0, failed: 0 }
+    }
+}
+
+export async function sendMemberSmsAction(input: {
+    sender: string
+    body: string
+    mode: 'all' | 'selected'
+    familyIds?: string[]
+}) {
+    try {
+        const sender = input.sender.trim()
+        const body = input.body.trim()
+        if (!isValidSmsSender(sender)) {
+            return { success: false as const, error: 'Avsändarnamnet måste vara 3–11 bokstäver eller siffror och börja med en bokstav.', sent: 0, failed: 0 }
+        }
+        if (!body) return { success: false as const, error: 'Skriv meddelandet.', sent: 0, failed: 0 }
+        if (body.length > 1000) return { success: false as const, error: 'Meddelandet är för långt.', sent: 0, failed: 0 }
+
+        const orgId = await getActiveOrgId()
+        if (!orgId) return { success: false as const, error: 'Ingen organisation vald.', sent: 0, failed: 0 }
+
+        const { supabase } = await assertCanSendMemberMail(orgId)
+
+        let query = supabase
+            .from('familjer')
+            .select('id, familje_namn, mobil_nummer')
+            .eq('organisation_id', orgId)
+        if (input.mode === 'selected') {
+            const ids = (input.familyIds ?? []).filter(Boolean)
+            if (ids.length === 0) {
+                return { success: false as const, error: 'Välj minst en medlem.', sent: 0, failed: 0 }
+            }
+            query = query.in('id', ids)
+        }
+        const { data: families, error: fetchError } = await query
+        if (fetchError) throw fetchError
+
+        const recipients = new Map<string, string>()
+        for (const family of families ?? []) {
+            const mobile = normalizeSwedishMobile(family.mobil_nummer)
+            if (!mobile || recipients.has(mobile)) continue
+            recipients.set(mobile, family.familje_namn ?? '')
+        }
+        if (recipients.size === 0) {
+            return { success: false as const, error: 'Inget giltigt mobilnummer bland de valda medlemmarna.', sent: 0, failed: 0 }
+        }
+
+        let sent = 0
+        let failed = 0
+        const errors: string[] = []
+        const queue = [...recipients.keys()]
+        for (let i = 0; i < queue.length; i += 5) {
+            const chunk = queue.slice(i, i + 5)
+            const results = await Promise.allSettled(
+                chunk.map(mobile => sendElksSms({ from: sender, to: mobile, message: body })),
+            )
+            results.forEach((result, index) => {
+                if (result.status === 'fulfilled') {
+                    sent += 1
+                } else {
+                    failed += 1
+                    errors.push(`${chunk[index]}: ${result.reason?.message ?? 'kunde inte skickas'}`)
+                }
+            })
+        }
+
+        await logAuditAction('sms_sent', 'member_sms', orgId, {
+            sender,
+            recipient_count: sent,
+            failed,
+            mode: input.mode,
+        })
+
+        if (sent === 0) {
+            return { success: false as const, error: errors[0] ?? 'Inget SMS kunde skickas.', sent, failed }
+        }
+        return { success: true as const, sent, failed, errors: errors.slice(0, 5) }
+    } catch (err: any) {
+        return { success: false as const, error: err.message ?? 'Kunde inte skicka SMS.', sent: 0, failed: 0 }
+    }
+}
+
+export async function sendPaymentReceiptSmsAction(params: {
+    mobile: string
+    familyName: string
+    amount: number
+    validFrom?: string | null
+    validUntil: string
+    betalningId: string
+}) {
+    try {
+        const supabase = await createClient()
+        const { data: { user } } = await supabase.auth.getUser()
+        if (!user) return { success: false, error: 'Ej inloggad' }
+
+        const text = buildPaymentReceiptSms({
+            familyName: params.familyName,
+            amount: params.amount,
+            validFrom: params.validFrom,
+            validUntil: params.validUntil,
+        })
+        await sendElksSms({ from: PAYMENT_SMS_SENDER, to: params.mobile, message: text })
+        await logEvent('sms_sent', 'payment', params.betalningId, {
+            to: normalizeSwedishMobile(params.mobile),
+            type: 'receipt',
+            familje_namn: params.familyName,
+            summan: params.amount,
+            betalat_till_datum: params.validUntil,
+        })
+        return { success: true }
+    } catch (err: any) {
+        return { success: false, error: err.message }
     }
 }

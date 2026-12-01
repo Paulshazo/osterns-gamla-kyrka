@@ -24,6 +24,7 @@ const RESOURCE_LABEL: Record<string, { sv: string; en: string }> = {
     organisation: { sv: 'Organisation', en: 'Organisation' },
     organisation_member: { sv: 'Medlem', en: 'Member' },
     member_mail: { sv: 'Utskick', en: 'Mailing' },
+    member_sms: { sv: 'SMS-utskick', en: 'SMS mailing' },
 }
 
 const FIELD_LABEL: Record<string, { sv: string; en: string }> = {
@@ -146,6 +147,19 @@ export function formatAuditDetails(input: {
         return language === 'sv' ? 'Bytte lösenord' : 'Changed password'
     }
 
+    if ((input.action === 'sms_sent' || input.action === 'email_sent') && (details.type === 'reminder' || details.type === 'receipt')) {
+        const to = typeof details.to === 'string' ? details.to : null
+        const sms = input.action === 'sms_sent'
+        if (details.type === 'reminder') {
+            return sms
+                ? (language === 'sv' ? `Skickade SMS-påminnelse${to ? ` till ${to}` : ''}` : `Sent SMS reminder${to ? ` to ${to}` : ''}`)
+                : (language === 'sv' ? `Skickade betalningspåminnelse${to ? ` till ${to}` : ''}` : `Sent payment reminder${to ? ` to ${to}` : ''}`)
+        }
+        return sms
+            ? (language === 'sv' ? `Skickade SMS-kvitto${to ? ` till ${to}` : ''}` : `Sent SMS receipt${to ? ` to ${to}` : ''}`)
+            : (language === 'sv' ? `Skickade kvitto${to ? ` till ${to}` : ''}` : `Sent receipt${to ? ` to ${to}` : ''}`)
+    }
+
     if (resource === 'payment') {
         const parts = [
             amount ? (language === 'sv' ? `betalning på ${amount}` : `payment of ${amount}`) : (language === 'sv' ? 'betalning' : 'payment'),
@@ -258,6 +272,17 @@ export function formatAuditDetails(input: {
             return language === 'sv' ? 'Skickade kvitto' : 'Sent receipt'
         }
         return language === 'sv' ? `Skickade utskick till ${countText}` : `Sent mailing to ${countText}`
+    }
+
+    if (resource === 'member_sms') {
+        const count = Number(details.recipient_count)
+        const sender = typeof details.sender === 'string' ? details.sender : null
+        const countText = Number.isFinite(count) && count > 0
+            ? (language === 'sv' ? `${count} medlemmar` : `${count} members`)
+            : (language === 'sv' ? 'medlemmar' : 'members')
+        return language === 'sv'
+            ? `Skickade SMS till ${countText}${sender ? ` från ${sender}` : ''}`
+            : `Sent SMS to ${countText}${sender ? ` from ${sender}` : ''}`
     }
 
     if (resource === 'organisation') {

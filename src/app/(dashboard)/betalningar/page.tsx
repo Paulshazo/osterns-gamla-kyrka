@@ -4,7 +4,7 @@ import { useEffect, useState, useMemo } from "react"
 import { createClient } from "@/utils/supabase/client"
 import {
     CreditCard, Search, Plus, RefreshCcw, CheckCircle2,
-    AlertCircle, Clock, FileSpreadsheet, FileText, Mail, Bell
+    AlertCircle, Clock, FileSpreadsheet, FileText, Mail, Bell, MessageSquare, X
 } from "lucide-react"
 import { cn } from "@/lib/utils"
 import { format, isBefore, addDays, parseISO } from "date-fns"
@@ -16,7 +16,8 @@ import { sendPaymentReminderAction } from "@/app/actions/email"
 import { useActiveOrg } from "@/hooks/useActiveOrg"
 import { ReadOnlyBanner } from "@/components/read-only-banner"
 import { PaymentStatusForm } from "@/components/payment-status-form"
-import { effectivePaidUntil, familyMonthlyFee, latestPayment } from "@/lib/payment-period"
+import { effectivePaidUntil, familyMonthlyFee, latestPayment, membershipDueThroughPreviousMonth } from "@/lib/payment-period"
+import { buildPaymentReminderSms, normalizeSwedishMobile } from "@/lib/sms"
 
 export default function BetalningarPage() {
     const supabase = useMemo(() => {
@@ -35,20 +36,21 @@ export default function BetalningarPage() {
     const [statusTarget, setStatusTarget] = useState<any>(null)
     const [exporting, setExporting] = useState(false)
     const [sendingReminder, setSendingReminder] = useState<string | null>(null)
+    const [reminderTarget, setReminderTarget] = useState<any>(null)
     const [reminderFeedback, setReminderFeedback] = useState<{ id: string; ok: boolean; msg: string } | null>(null)
 
     const fetchPayments = async () => {
         if (!supabase || !activeOrgId) return
         setLoading(true)
         const selectWithManual = `
-                id, familje_namn, make_namn, hustru_namn, mail,
+                id, familje_namn, make_namn, hustru_namn, mail, mobil_nummer, registreringsdatum,
                 make_manads_avgift, hustru_manads_avgift,
                 manuell_obetald, manuell_betalat_till,
                 betalningar(id, total_manads_avgift, total_ars_avgift, summan, betalat_till_datum, betalat_via, betalnings_referens, created_at),
                 barn(manads_avgift, namn)
             `
         const selectBase = `
-                id, familje_namn, make_namn, hustru_namn, mail,
+                id, familje_namn, make_namn, hustru_namn, mail, mobil_nummer,
                 make_manads_avgift, hustru_manads_avgift,
                 betalningar(id, total_manads_avgift, total_ars_avgift, summan, betalat_till_datum, betalat_via, betalnings_referens, created_at),
                 barn(manads_avgift, namn)
@@ -58,7 +60,7 @@ export default function BetalningarPage() {
             .select(selectWithManual)
             .eq('organisation_id', activeOrgId)
             .order('familje_namn', { ascending: true })
-        if (error && /manuell_obetald|manuell_betalat_till|schema cache|column/i.test(error.message)) {
+        if (error && /manuell_obetald|manuell_betalat_till|registreringsdatum|schema cache|column/i.test(error.message)) {
             const retry = await supabase
                 .from('familjer')
                 .select(selectBase)
@@ -92,6 +94,8 @@ export default function BetalningarPage() {
                 hustru_namn: f.hustru_namn,
                 child_names: (f.barn ?? []).map((b: any) => b.namn).filter(Boolean),
                 mail: f.mail ?? null,
+                mobil_nummer: f.mobil_nummer ?? null,
+                registreringsdatum: f.registreringsdatum ?? null,
                 monthly_fee: monthly,
                 annual_fee: monthly * 12,
                 paid_sum: latest?.summan ?? 0,
@@ -148,26 +152,42 @@ export default function BetalningarPage() {
         return { total: payments.length, overdue, upToDate }
     }, [payments])
 
-    const handleSendReminder = async (p: any) => {
-        if (!p.mail) {
-            setReminderFeedback({ id: p.id, ok: false, msg: t('reminder.no_email') })
-            setTimeout(() => setReminderFeedback(null), 3000)
-            return
-        }
+    const reminderSms = (p: any) => {
+        const due = membershipDueThroughPreviousMonth({
+            monthlyFee: p.monthly_fee,
+            paidUntil: p.paid_until,
+            registeredOn: p.registreringsdatum,
+        })
+        if (due.amount <= 0 || due.months <= 0) return null
+        return buildPaymentReminderSms({
+            name: p.make_namn || p.hustru_namn || p.familje_namn,
+            due,
+        })
+    }
+
+    const handleSendReminder = async (p: any, channel: 'email' | 'sms' | 'both') => {
         setSendingReminder(p.id)
         const result = await sendPaymentReminderAction({
-            recipientEmail: p.mail,
+            recipientEmail: p.mail ?? '',
             familyName: p.familje_namn,
             makeNamn: p.make_namn,
             familyId: p.id,
+            channel,
         })
         setSendingReminder(null)
-        setReminderFeedback({
-            id: p.id,
-            ok: result.success,
-            msg: result.success ? t('reminder.sent') : (result.error ?? t('reminder.error')),
-        })
-        setTimeout(() => setReminderFeedback(null), 4000)
+        setReminderTarget(null)
+        const ok = result.success && !result.error
+        const msg = !result.success
+            ? (result.error ?? t('reminder.error'))
+            : result.error
+                ? result.error
+                : channel === 'both'
+                    ? t('reminder.sent_both')
+                    : channel === 'sms'
+                        ? t('reminder.sent_sms')
+                        : t('reminder.sent')
+        setReminderFeedback({ id: p.id, ok, msg })
+        setTimeout(() => setReminderFeedback(null), 5000)
     }
 
     const handleExcelExport = async () => {
@@ -348,7 +368,7 @@ export default function BetalningarPage() {
                                                     <div className="flex items-center gap-1.5">
                                                         {canEditPayments && isOverdue && (
                                                             <button
-                                                                onClick={() => handleSendReminder(p)}
+                                                                onClick={() => setReminderTarget(p)}
                                                                 disabled={sendingReminder === p.id}
                                                                 className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-semibold transition-all disabled:opacity-50"
                                                                 style={{
@@ -426,6 +446,67 @@ export default function BetalningarPage() {
                     onSuccess={() => { setStatusTarget(null); fetchPayments() }}
                 />
             )}
+
+            {reminderTarget && (() => {
+                const smsText = reminderSms(reminderTarget)
+                const hasEmail = Boolean(reminderTarget.mail)
+                const hasMobile = Boolean(normalizeSwedishMobile(reminderTarget.mobil_nummer))
+                const busy = sendingReminder === reminderTarget.id
+                return (
+                    <div className="modal-overlay" onClick={() => { if (!busy) setReminderTarget(null) }}>
+                        <div className="modal-content max-w-md" onClick={e => e.stopPropagation()}>
+                            <div className="flex items-center justify-between p-6 border-b border-border">
+                                <div>
+                                    <h2 className="text-lg font-bold">{t('reminder.title')}</h2>
+                                    <p className="text-sm text-muted-foreground mt-1">{reminderTarget.familje_namn}</p>
+                                </div>
+                                <button type="button" onClick={() => { if (!busy) setReminderTarget(null) }} className="p-1.5 rounded-lg hover:bg-secondary">
+                                    <X size={16} />
+                                </button>
+                            </div>
+                            <div className="p-6 space-y-3">
+                                <p className="text-sm text-muted-foreground">{t('reminder.choose')}</p>
+                                {smsText ? (
+                                    <div className="rounded-[10px] border border-border p-3 text-sm whitespace-pre-wrap" style={{ background: '#F7F3EC' }}>
+                                        <div className="text-xs font-semibold uppercase tracking-wider text-muted-foreground mb-1">KyrkaAvgift</div>
+                                        {smsText}
+                                    </div>
+                                ) : (
+                                    <p className="text-sm text-muted-foreground">{t('reminder.sms_empty')}</p>
+                                )}
+                                {!hasEmail && <p className="text-sm text-destructive">{t('reminder.no_email')}</p>}
+                                {!hasMobile && <p className="text-sm text-destructive">{t('reminder.no_mobile')}</p>}
+                                <button
+                                    type="button"
+                                    disabled={busy || !hasEmail}
+                                    onClick={() => handleSendReminder(reminderTarget, 'email')}
+                                    className="w-full flex items-center justify-center gap-2 py-2.5 rounded-[10px] text-sm font-semibold border border-border hover:bg-secondary disabled:opacity-50"
+                                >
+                                    <Mail size={15} /> {t('reminder.via_email')}
+                                </button>
+                                <button
+                                    type="button"
+                                    disabled={busy || !hasMobile || !smsText}
+                                    onClick={() => handleSendReminder(reminderTarget, 'sms')}
+                                    className="w-full flex items-center justify-center gap-2 py-2.5 rounded-[10px] text-sm font-semibold border border-border hover:bg-secondary disabled:opacity-50"
+                                >
+                                    <MessageSquare size={15} /> {t('reminder.via_sms')}
+                                </button>
+                                <button
+                                    type="button"
+                                    disabled={busy || !hasEmail || !hasMobile || !smsText}
+                                    onClick={() => handleSendReminder(reminderTarget, 'both')}
+                                    className="w-full flex items-center justify-center gap-2 py-2.5 rounded-[10px] text-sm font-semibold text-primary-foreground disabled:opacity-50"
+                                    style={{ background: '#1A1A1A' }}
+                                >
+                                    {busy ? <RefreshCcw size={15} className="animate-spin" /> : <Bell size={15} />}
+                                    {t('reminder.via_both')}
+                                </button>
+                            </div>
+                        </div>
+                    </div>
+                )
+            })()}
         </div>
     )
 }
