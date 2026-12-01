@@ -2,9 +2,9 @@
 
 import { useState, useEffect, useMemo } from "react"
 import { createClient } from "@/utils/supabase/client"
-import { X, Mail, CheckCircle2 } from "lucide-react"
+import { X, Mail, CheckCircle2, MessageSquare } from "lucide-react"
 import { useLanguage } from "@/components/language-provider"
-import { sendPaymentReceiptAction } from "@/app/actions/email"
+import { sendPaymentReceiptAction, sendPaymentReceiptSmsAction } from "@/app/actions/email"
 import { logAuditAction } from "@/app/actions/audit"
 import { useActiveOrg } from "@/hooks/useActiveOrg"
 import {
@@ -18,6 +18,7 @@ import {
     type PaymentStartMode,
 } from "@/lib/payment-period"
 import { syncPaymentToIncome } from "@/lib/membership-income"
+import { normalizeSwedishMobile } from "@/lib/sms"
 
 interface PaymentFormProps {
     onClose: () => void
@@ -41,6 +42,10 @@ export function PaymentForm({ onClose, onSuccess, initialData, selectedFamilyId 
     const [sendReceipt, setSendReceipt] = useState(false)
     const [receiptEmail, setReceiptEmail] = useState("")
     const [receiptStatus, setReceiptStatus] = useState<'idle' | 'sending' | 'sent' | 'error'>('idle')
+    const [sendReceiptSms, setSendReceiptSms] = useState(false)
+    const [receiptMobile, setReceiptMobile] = useState("")
+    const [smsStatus, setSmsStatus] = useState<'idle' | 'sending' | 'sent' | 'error'>('idle')
+    const [smsError, setSmsError] = useState<string | null>(null)
 
     const [formData, setFormData] = useState({
         id:                   initialData?.id ?? undefined,
@@ -63,7 +68,7 @@ export function PaymentForm({ onClose, onSuccess, initialData, selectedFamilyId 
         const fetchFamilies = async () => {
             const { data } = await supabase
                 .from('familjer')
-                .select('id, familje_namn, make_namn, hustru_namn, mail')
+                .select('id, familje_namn, make_namn, hustru_namn, mail, mobil_nummer')
                 .eq('organisation_id', activeOrgId)
                 .order('familje_namn')
             if (data) setFamilies(data)
@@ -78,6 +83,7 @@ export function PaymentForm({ onClose, onSuccess, initialData, selectedFamilyId 
             if (fam) {
                 setSelectedFamilyData(fam)
                 if (fam.mail && !receiptEmail) setReceiptEmail(fam.mail)
+                if (fam.mobil_nummer && !receiptMobile) setReceiptMobile(fam.mobil_nummer)
             }
         }
     }, [formData.familj_id, families])
@@ -107,6 +113,7 @@ export function PaymentForm({ onClose, onSuccess, initialData, selectedFamilyId 
             setCustomStart(previous ?? toDateOnly(todayLocal()))
             setSelectedFamilyData(family)
             if (family.mail && !receiptEmail) setReceiptEmail(family.mail)
+            if (family.mobil_nummer && !receiptMobile) setReceiptMobile(family.mobil_nummer)
 
             setFormData(prev => ({
                 ...prev,
@@ -194,6 +201,12 @@ export function PaymentForm({ onClose, onSuccess, initialData, selectedFamilyId 
         }
         if (!supabase || !formData.familj_id) {
             setError(t('form.payment.error_select_family'))
+            return
+        }
+        if (sendReceiptSms && !normalizeSwedishMobile(receiptMobile)) {
+            setError(language === 'sv'
+                ? 'Ange ett giltigt svenskt mobilnummer för SMS-kvittot.'
+                : 'Enter a valid Swedish mobile number for the SMS receipt.')
             return
         }
         if (!hasPaidAmount) {
@@ -294,8 +307,9 @@ export function PaymentForm({ onClose, onSuccess, initialData, selectedFamilyId 
                 isNew: !formData.id,
             })
 
-            // Send receipt if requested
+            let waitForReceipt = false
             if (sendReceipt && receiptEmail && newPaymentId && selectedFamilyData) {
+                waitForReceipt = true
                 setReceiptStatus('sending')
                 const result = await sendPaymentReceiptAction({
                     recipientEmail: receiptEmail,
@@ -312,7 +326,23 @@ export function PaymentForm({ onClose, onSuccess, initialData, selectedFamilyId 
                 setReceiptStatus(result.success ? 'sent' : 'error')
             }
 
-            setTimeout(() => onSuccess(), receiptStatus === 'sending' ? 1500 : 300)
+            if (sendReceiptSms && receiptMobile && newPaymentId && selectedFamilyData) {
+                waitForReceipt = true
+                setSmsStatus('sending')
+                setSmsError(null)
+                const smsResult = await sendPaymentReceiptSmsAction({
+                    mobile: receiptMobile,
+                    familyName: selectedFamilyData.familje_namn,
+                    amount: paidAmount,
+                    validFrom,
+                    validUntil,
+                    betalningId: newPaymentId,
+                })
+                setSmsStatus(smsResult.success ? 'sent' : 'error')
+                if (!smsResult.success) setSmsError(smsResult.error ?? null)
+            }
+
+            setTimeout(() => onSuccess(), waitForReceipt ? 1800 : 300)
         } catch (err: any) {
             setError(err.message ?? t('form.payment.error_save'))
         } finally {
@@ -545,6 +575,43 @@ export function PaymentForm({ onClose, onSuccess, initialData, selectedFamilyId 
                             )}
                             {receiptStatus === 'error' && (
                                 <div className="text-sm text-destructive">{t('form.payment.receipt_error')}</div>
+                            )}
+
+                            <label className="flex items-center gap-2.5 cursor-pointer">
+                                <input
+                                    type="checkbox"
+                                    checked={sendReceiptSms}
+                                    onChange={(e) => setSendReceiptSms(e.target.checked)}
+                                    className="w-4 h-4 rounded accent-current"
+                                    style={{ accentColor: '#C9A84C' }}
+                                />
+                                <span className="text-sm font-semibold flex items-center gap-1.5">
+                                    <MessageSquare size={14} style={{ color: '#C9A84C' }} />
+                                    {t('form.payment.send_receipt_sms')}
+                                </span>
+                            </label>
+                            {sendReceiptSms && (
+                                <div className="space-y-1.5">
+                                    <label className="text-xs font-semibold text-muted-foreground">
+                                        {t('form.payment.receipt_mobile')}
+                                    </label>
+                                    <input
+                                        className="input-premium text-sm"
+                                        value={receiptMobile}
+                                        onChange={(e) => setReceiptMobile(e.target.value)}
+                                        placeholder="07X XXX XX XX"
+                                    />
+                                    <p className="text-xs text-muted-foreground">{t('form.payment.receipt_sms_hint')}</p>
+                                </div>
+                            )}
+                            {smsStatus === 'sent' && (
+                                <div className="flex items-center gap-2 text-sm font-medium" style={{ color: '#2C7A4B' }}>
+                                    <CheckCircle2 size={14} />
+                                    {t('form.payment.receipt_sms_sent')}
+                                </div>
+                            )}
+                            {smsStatus === 'error' && (
+                                <div className="text-sm text-destructive">{smsError || t('form.payment.receipt_error')}</div>
                             )}
                         </div>
                     </div>

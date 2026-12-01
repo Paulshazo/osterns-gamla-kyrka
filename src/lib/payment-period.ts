@@ -1,4 +1,4 @@
-import { addDays, addMonths, differenceInCalendarMonths, format, isAfter, parseISO, startOfDay, startOfMonth } from "date-fns"
+import { addDays, addMonths, differenceInCalendarMonths, endOfMonth, format, isAfter, parseISO, startOfDay, startOfMonth } from "date-fns"
 import { enUS, sv } from "date-fns/locale"
 import { ageFromPersonnummer } from "@/lib/personnummer"
 
@@ -70,6 +70,18 @@ export function familyMonthlyFee(family: FamilyFeeInput): number {
 export function todayLocal(): Date {
     const now = new Date()
     return new Date(now.getFullYear(), now.getMonth(), now.getDate())
+}
+
+/** Calendar day in Sweden, so a reminder sent just after midnight uses the church's date. */
+export function stockholmToday(now = new Date()): Date {
+    const formatted = new Intl.DateTimeFormat("en-CA", {
+        timeZone: "Europe/Stockholm",
+        year: "numeric",
+        month: "2-digit",
+        day: "2-digit",
+    }).format(now)
+    const [year, month, day] = formatted.split("-").map(Number)
+    return new Date(year, month - 1, day)
 }
 
 export function toDateOnly(date: Date): string {
@@ -252,6 +264,48 @@ export function membershipDue(input: {
 
 export function formatMembershipMonth(date: Date): string {
     return format(date, "MMMM yyyy", { locale: sv })
+}
+
+export type MembershipSmsDue = {
+    amount: number
+    monthlyFee: number
+    months: number
+    /** First day of the missed period. */
+    from: Date
+    /** Last day of the previous calendar month. */
+    through: Date
+}
+
+/**
+ * Amount owed through the end of the previous month.
+ * The current month is left out: on 1 December the period ends 30 November.
+ * Each started calendar month in that span is charged at the full monthly fee.
+ */
+export function membershipDueThroughPreviousMonth(input: {
+    monthlyFee: number
+    paidUntil?: string | null
+    registeredOn?: string | null
+    today?: Date
+}): MembershipSmsDue {
+    const today = startOfDay(input.today ?? stockholmToday())
+    const monthlyFee = Math.max(0, Math.round(Number(input.monthlyFee) || 0))
+    const paidUntil = parseDateOnly(input.paidUntil)
+    const registered = parseDateOnly(input.registeredOn)
+    const through = startOfDay(endOfMonth(addMonths(startOfMonth(today), -1)))
+    const throughMonth = startOfMonth(through)
+    const firstUnpaid = paidUntil ? addDays(paidUntil, 1) : (registered ?? through)
+    const fromMonth = startOfMonth(firstUnpaid)
+    if (isAfter(fromMonth, throughMonth)) {
+        return { amount: 0, monthlyFee, months: 0, from: firstUnpaid, through }
+    }
+    const months = differenceInCalendarMonths(throughMonth, fromMonth) + 1
+    return {
+        amount: monthlyFee * months,
+        monthlyFee,
+        months,
+        from: paidUntil ? firstUnpaid : fromMonth,
+        through,
+    }
 }
 
 export function describePaymentPeriod(period: PaymentPeriod, language: "sv" | "en"): string {

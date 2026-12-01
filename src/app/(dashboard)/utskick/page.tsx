@@ -2,16 +2,19 @@
 
 import { useEffect, useMemo, useState } from "react"
 import { createClient } from "@/utils/supabase/client"
-import { Mail, RefreshCcw, Search, Send, Shield, Users } from "lucide-react"
+import { Mail, MessageSquare, RefreshCcw, Search, Send, Shield, Users } from "lucide-react"
 import { useLanguage } from "@/components/language-provider"
 import { useActiveOrg } from "@/hooks/useActiveOrg"
-import { sendMemberMailAction } from "@/app/actions/email"
+import { sendMemberMailAction, sendMemberSmsAction } from "@/app/actions/email"
 import {
     hasValidEmail,
     selectionAfterModeChange,
     selectionAfterToggle,
-    selectionForAllWithEmail,
+    selectionForReachable,
 } from "@/lib/mailing-selection"
+import { isValidSmsSender, normalizeSwedishMobile } from "@/lib/sms"
+
+type Channel = 'email' | 'sms'
 
 type Contact = {
     id: string
@@ -19,6 +22,7 @@ type Contact = {
     make_namn: string | null
     hustru_namn: string | null
     mail: string | null
+    mobil_nummer: string | null
 }
 
 export default function UtskickPage() {
@@ -32,9 +36,11 @@ export default function UtskickPage() {
     const [contacts, setContacts] = useState<Contact[]>([])
     const [loading, setLoading] = useState(true)
     const [search, setSearch] = useState("")
+    const [channel, setChannel] = useState<Channel>('email')
     const [mode, setMode] = useState<'all' | 'selected'>('all')
     const [selected, setSelected] = useState<Record<string, boolean>>({})
     const [subject, setSubject] = useState("")
+    const [senderName, setSenderName] = useState("NoReply")
     const [body, setBody] = useState("")
     const [sender, setSender] = useState<{ email: string; name: string } | null>(null)
     const [sending, setSending] = useState(false)
@@ -47,7 +53,7 @@ export default function UtskickPage() {
         const [{ data: families }, { data: settings }] = await Promise.all([
             supabase
                 .from('familjer')
-                .select('id, familje_namn, make_namn, hustru_namn, mail')
+                .select('id, familje_namn, make_namn, hustru_namn, mail, mobil_nummer')
                 .eq('organisation_id', activeOrgId)
                 .order('familje_namn', { ascending: true }),
             supabase
@@ -71,8 +77,12 @@ export default function UtskickPage() {
 
     useEffect(() => { fetchData() }, [supabase, activeOrgId])
 
-    const withEmail = contacts.filter(c => hasValidEmail(c.mail))
-    const withoutEmail = contacts.filter(c => !hasValidEmail(c.mail))
+    const sms = channel === 'sms'
+    const canReach = (contact: Contact) => sms
+        ? Boolean(normalizeSwedishMobile(contact.mobil_nummer))
+        : hasValidEmail(contact.mail)
+    const reachable = contacts.filter(canReach)
+    const unreachable = contacts.filter(c => !canReach(c))
     const filtered = contacts.filter(c => {
         const q = search.toLowerCase()
         return !q
@@ -80,23 +90,35 @@ export default function UtskickPage() {
             || (c.make_namn?.toLowerCase().includes(q) ?? false)
             || (c.hustru_namn?.toLowerCase().includes(q) ?? false)
             || (c.mail?.toLowerCase().includes(q) ?? false)
+            || (c.mobil_nummer?.toLowerCase().includes(q) ?? false)
     })
     const selectedIds = Object.entries(selected).filter(([, on]) => on).map(([id]) => id)
-    const selectedWithEmail = selectedIds.filter(id => hasValidEmail(contacts.find(c => c.id === id)?.mail))
-    const recipientCount = mode === 'all' ? withEmail.length : selectedWithEmail.length
+    const selectedReachable = selectedIds.filter(id => {
+        const contact = contacts.find(c => c.id === id)
+        return contact ? canReach(contact) : false
+    })
+    const recipientCount = mode === 'all' ? reachable.length : selectedReachable.length
+
+    const chooseChannel = (next: Channel) => {
+        setChannel(next)
+        setMode('all')
+        setSelected({})
+        setError(null)
+        setResult(null)
+    }
 
     const chooseMode = (nextMode: 'all' | 'selected') => {
-        setSelected(prev => selectionAfterModeChange(mode, nextMode, contacts, prev))
+        setSelected(prev => selectionAfterModeChange(mode, nextMode, contacts, prev, canReach))
         setMode(nextMode)
     }
 
     const toggle = (id: string) => {
-        setSelected(prev => selectionAfterToggle(mode, contacts, prev, id))
+        setSelected(prev => selectionAfterToggle(mode, contacts, prev, id, canReach))
         setMode('selected')
     }
 
-    const selectAllWithEmail = () => {
-        setSelected(selectionForAllWithEmail(contacts))
+    const selectAllReachable = () => {
+        setSelected(selectionForReachable(contacts, canReach))
         setMode('selected')
     }
 
@@ -112,30 +134,48 @@ export default function UtskickPage() {
             setError(t('page.mailings.error_permission'))
             return
         }
-        if (!sender) {
+        if (!sms && !sender) {
             setError(t('page.mailings.error_sender'))
             return
         }
-        if (!subject.trim() || !body.trim()) {
-            setError(t('page.mailings.error_fields'))
+        if (sms && !isValidSmsSender(senderName)) {
+            setError(t('page.mailings.error_sender_name'))
+            return
+        }
+        if (sms ? !body.trim() : (!subject.trim() || !body.trim())) {
+            setError(sms ? t('page.mailings.error_sms_fields') : t('page.mailings.error_fields'))
             return
         }
         if (recipientCount === 0) {
             setError(t('page.mailings.error_recipients'))
             return
         }
-        const confirmText = language === 'sv'
-            ? `Skicka till ${recipientCount} ${recipientCount === 1 ? 'medlem' : 'medlemmar'}?`
-            : `Send to ${recipientCount} ${recipientCount === 1 ? 'member' : 'members'}?`
+        const noun = recipientCount === 1
+            ? (language === 'sv' ? 'medlem' : 'member')
+            : (language === 'sv' ? 'medlemmar' : 'members')
+        const confirmText = sms
+            ? (language === 'sv'
+                ? `Skicka SMS från ${senderName.trim()} till ${recipientCount} ${noun}?`
+                : `Send SMS from ${senderName.trim()} to ${recipientCount} ${noun}?`)
+            : (language === 'sv'
+                ? `Skicka till ${recipientCount} ${noun}?`
+                : `Send to ${recipientCount} ${noun}?`)
         if (!window.confirm(confirmText)) return
 
         setSending(true)
-        const response = await sendMemberMailAction({
-            subject: subject.trim(),
-            body: body.trim(),
-            mode,
-            familyIds: mode === 'selected' ? selectedWithEmail : undefined,
-        })
+        const response = sms
+            ? await sendMemberSmsAction({
+                sender: senderName.trim(),
+                body: body.trim(),
+                mode,
+                familyIds: mode === 'selected' ? selectedReachable : undefined,
+            })
+            : await sendMemberMailAction({
+                subject: subject.trim(),
+                body: body.trim(),
+                mode,
+                familyIds: mode === 'selected' ? selectedReachable : undefined,
+            })
         setSending(false)
         if (!response.success) {
             setError(response.error)
@@ -147,9 +187,13 @@ export default function UtskickPage() {
                 : ` ${response.failed} could not be sent.`)
             : ''
         setResult(
-            language === 'sv'
-                ? `Skickade till ${response.sent} medlemmar.${extra}`
-                : `Sent to ${response.sent} members.${extra}`,
+            sms
+                ? (language === 'sv'
+                    ? `Skickade SMS till ${response.sent} medlemmar.${extra}`
+                    : `Sent SMS to ${response.sent} members.${extra}`)
+                : (language === 'sv'
+                    ? `Skickade till ${response.sent} medlemmar.${extra}`
+                    : `Sent to ${response.sent} members.${extra}`),
         )
         setSubject("")
         setBody("")
@@ -197,7 +241,7 @@ export default function UtskickPage() {
                 <div className="lg:col-span-3">
                     <div className="bg-card border border-border rounded-[14px] overflow-hidden shadow-sm">
                         <div className="px-5 py-4 border-b border-border flex items-center gap-2 font-semibold text-sm">
-                            <Mail size={16} style={{ color: '#C9A84C' }} />
+                            {sms ? <MessageSquare size={16} style={{ color: '#C9A84C' }} /> : <Mail size={16} style={{ color: '#C9A84C' }} />}
                             {t('page.mailings.compose')}
                         </div>
                         <div className="p-5 space-y-4">
@@ -208,18 +252,36 @@ export default function UtskickPage() {
                                 <div className="p-3 bg-green-50 text-green-800 border border-green-200 rounded-[10px] text-sm">{result}</div>
                             )}
 
-                            <div className="rounded-[10px] border border-border p-3 text-sm" style={{ background: '#F7F3EC' }}>
-                                <div className="text-xs font-semibold uppercase tracking-wider text-muted-foreground mb-1">
-                                    {t('page.mailings.sender')}
-                                </div>
-                                {sender ? (
-                                    <div className="font-medium">
-                                        {sender.name ? `${sender.name} <${sender.email}>` : sender.email}
-                                    </div>
-                                ) : (
-                                    <div className="text-destructive">{t('page.mailings.error_sender')}</div>
-                                )}
+                            <div className="flex gap-2">
+                                {(['email', 'sms'] as const).map(value => (
+                                    <button
+                                        key={value}
+                                        type="button"
+                                        onClick={() => chooseChannel(value)}
+                                        className="flex-1 py-2.5 rounded-[10px] text-sm font-semibold border transition-colors"
+                                        style={channel === value
+                                            ? { background: '#1A1A1A', color: 'white', borderColor: 'transparent' }
+                                            : { background: 'white', color: '#6B6355', borderColor: '#E5E0D8' }}
+                                    >
+                                        {value === 'email' ? t('page.mailings.channel_email') : t('page.mailings.channel_sms')}
+                                    </button>
+                                ))}
                             </div>
+
+                            {!sms && (
+                                <div className="rounded-[10px] border border-border p-3 text-sm" style={{ background: '#F7F3EC' }}>
+                                    <div className="text-xs font-semibold uppercase tracking-wider text-muted-foreground mb-1">
+                                        {t('page.mailings.sender')}
+                                    </div>
+                                    {sender ? (
+                                        <div className="font-medium">
+                                            {sender.name ? `${sender.name} <${sender.email}>` : sender.email}
+                                        </div>
+                                    ) : (
+                                        <div className="text-destructive">{t('page.mailings.error_sender')}</div>
+                                    )}
+                                </div>
+                            )}
 
                             <div className="space-y-2">
                                 <label className="text-sm font-semibold">{t('page.mailings.recipients')}</label>
@@ -234,7 +296,9 @@ export default function UtskickPage() {
                                                 ? { background: '#1A1A1A', color: 'white', borderColor: 'transparent' }
                                                 : { background: 'white', color: '#6B6355', borderColor: '#E5E0D8' }}
                                         >
-                                            {value === 'all' ? t('page.mailings.to_all') : t('page.mailings.to_selected')}
+                                            {value === 'all'
+                                                ? (sms ? t('page.mailings.to_all_sms') : t('page.mailings.to_all'))
+                                                : t('page.mailings.to_selected')}
                                         </button>
                                     ))}
                                 </div>
@@ -243,16 +307,30 @@ export default function UtskickPage() {
                                 </p>
                             </div>
 
-                            <div className="space-y-1.5">
-                                <label className="text-sm font-semibold">{t('page.mailings.subject')}</label>
-                                <input
-                                    className="input-premium"
-                                    value={subject}
-                                    maxLength={200}
-                                    onChange={e => setSubject(e.target.value)}
-                                    placeholder={t('page.mailings.subject_placeholder')}
-                                />
-                            </div>
+                            {sms ? (
+                                <div className="space-y-1.5">
+                                    <label className="text-sm font-semibold">{t('page.mailings.sender_name')}</label>
+                                    <input
+                                        className="input-premium"
+                                        value={senderName}
+                                        maxLength={11}
+                                        onChange={e => setSenderName(e.target.value.replace(/[^A-Za-z0-9]/g, '').slice(0, 11))}
+                                        placeholder={t('page.mailings.sender_name_placeholder')}
+                                    />
+                                    <p className="text-xs text-muted-foreground">{t('page.mailings.sender_name_hint')}</p>
+                                </div>
+                            ) : (
+                                <div className="space-y-1.5">
+                                    <label className="text-sm font-semibold">{t('page.mailings.subject')}</label>
+                                    <input
+                                        className="input-premium"
+                                        value={subject}
+                                        maxLength={200}
+                                        onChange={e => setSubject(e.target.value)}
+                                        placeholder={t('page.mailings.subject_placeholder')}
+                                    />
+                                </div>
+                            )}
 
                             <div className="space-y-1.5">
                                 <label className="text-sm font-semibold">{t('page.mailings.body')}</label>
@@ -263,12 +341,17 @@ export default function UtskickPage() {
                                     onChange={e => setBody(e.target.value)}
                                     placeholder={t('page.mailings.body_placeholder')}
                                 />
+                                {sms && (
+                                    <p className="text-xs text-muted-foreground">
+                                        {t('page.mailings.sms_length').replace('{count}', String(body.length))}
+                                    </p>
+                                )}
                             </div>
 
                             <button
                                 type="button"
                                 onClick={handleSend}
-                                disabled={sending || !canSend || !sender}
+                                disabled={sending || !canSend || (!sms && !sender)}
                                 className="w-full flex items-center justify-center gap-2 py-2.5 rounded-[10px] text-sm font-semibold text-primary-foreground disabled:opacity-60"
                                 style={{ background: '#1A1A1A' }}
                             >
@@ -287,7 +370,7 @@ export default function UtskickPage() {
                                 {t('page.mailings.contacts')}
                             </div>
                             <span className="text-xs text-muted-foreground">
-                                {withEmail.length}/{contacts.length}
+                                {reachable.length}/{contacts.length}
                             </span>
                         </div>
                         <div className="p-4 space-y-3">
@@ -297,16 +380,16 @@ export default function UtskickPage() {
                                     className="input-premium pl-9"
                                     value={search}
                                     onChange={e => setSearch(e.target.value)}
-                                    placeholder={t('page.mailings.search')}
+                                    placeholder={sms ? t('page.mailings.search_sms') : t('page.mailings.search')}
                                 />
                             </div>
                             <div className="flex gap-2">
                                 <button
                                     type="button"
-                                    onClick={selectAllWithEmail}
+                                    onClick={selectAllReachable}
                                     className="flex-1 py-1.5 rounded-[10px] text-xs font-semibold border border-border hover:bg-secondary"
                                 >
-                                    {t('page.mailings.select_all')}
+                                    {sms ? t('page.mailings.select_all_sms') : t('page.mailings.select_all')}
                                 </button>
                                 <button
                                     type="button"
@@ -323,8 +406,11 @@ export default function UtskickPage() {
                                     <div className="p-6 text-sm text-muted-foreground text-center">{t('page.mailings.empty')}</div>
                                 ) : (
                                     filtered.map(contact => {
-                                        const ok = hasValidEmail(contact.mail)
+                                        const ok = canReach(contact)
                                         const checked = mode === 'all' ? ok : Boolean(selected[contact.id])
+                                        const address = sms
+                                            ? (ok ? contact.mobil_nummer : t('page.mailings.no_mobile'))
+                                            : (ok ? contact.mail : t('page.mailings.no_email'))
                                         return (
                                             <label
                                                 key={contact.id}
@@ -344,7 +430,7 @@ export default function UtskickPage() {
                                                         {contact.make_namn || contact.hustru_namn || t('register.sibling_household')}
                                                     </span>
                                                     <span className="block text-xs text-muted-foreground truncate">
-                                                        {ok ? contact.mail : t('page.mailings.no_email')}
+                                                        {address}
                                                     </span>
                                                 </span>
                                             </label>
@@ -352,9 +438,9 @@ export default function UtskickPage() {
                                     })
                                 )}
                             </div>
-                            {withoutEmail.length > 0 && (
+                            {unreachable.length > 0 && (
                                 <p className="text-xs text-muted-foreground">
-                                    {t('page.mailings.missing_email').replace('{count}', String(withoutEmail.length))}
+                                    {(sms ? t('page.mailings.missing_mobile') : t('page.mailings.missing_email')).replace('{count}', String(unreachable.length))}
                                 </p>
                             )}
                         </div>

@@ -27,6 +27,8 @@ Följ denna guide för att installera och driftsätta systemet på **Supabase** 
     - Under fliken **Environment Variables** i Vercel, lägg till följande:
       - `NEXT_PUBLIC_SUPABASE_URL`: (Din Supabase Project URL)
       - `NEXT_PUBLIC_SUPABASE_ANON_KEY`: (Din Supabase anon public key)
+      - `ELKS_API_USERNAME`: (API-användarnamn från 46elks, för SMS)
+      - `ELKS_API_PASSWORD`: (API-lösenord från 46elks, för SMS)
 4.  **Deploy**: Klicka på **Deploy**. Vercel kommer automatiskt att bygga och publicera din applikation.
 
 ## 3. Hantera Inloggning
