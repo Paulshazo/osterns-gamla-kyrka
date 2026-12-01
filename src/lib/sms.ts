@@ -1,5 +1,9 @@
 import { format, parseISO } from "date-fns"
-import type { MembershipSmsDue } from "@/lib/payment-period"
+import {
+    MEMBERSHIP_SWISH_NUMBER,
+    formatSwishNumber,
+    type MembershipSmsDue,
+} from "@/lib/payment-period"
 
 /** Shown as the sender on payment reminders and receipts. 11 characters. */
 export const PAYMENT_SMS_SENDER = "KyrkaAvgift"
@@ -41,7 +45,8 @@ export function buildPaymentReminderSms(input: {
     const amount = input.due.amount.toLocaleString("sv-SE")
     const from = swedishDate(input.due.from)
     const through = swedishDate(input.due.through)
-    return `Hej ${name}. Ni har missat betalning för perioden ${from}–${through}. Att betala: ${amount} kr. Vid frågor, kontakta oss på ${SMS_CONTACT_PHONE}.`
+    const swish = formatSwishNumber(MEMBERSHIP_SWISH_NUMBER)
+    return `Hej ${name}. Ni har missat betalning för perioden ${from}–${through}. Att betala: ${amount} kr. Swish: ${swish}. Vid frågor, kontakta oss på ${SMS_CONTACT_PHONE}.`
 }
 
 export function buildPaymentReceiptSms(input: {
