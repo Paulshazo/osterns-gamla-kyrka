@@ -18,6 +18,15 @@ import { normalizeSwedishMobile } from "@/lib/sms"
 
 type PlaceCount = { name: string; count: number }
 
+/** Group places case-insensitively so "Göteborg" and "göteborg" count as one. */
+function placeKey(raw: string) {
+    return raw.trim().replace(/\s+/g, " ").toLocaleLowerCase("sv-SE")
+}
+
+function placeLabel(raw: string) {
+    return raw.trim().replace(/\s+/g, " ")
+}
+
 type DashboardStats = {
     totalIncome: number
     totalExpenses: number
@@ -92,14 +101,14 @@ export default function Dashboard() {
                 supabase.from('utgifter').select('total, hyra, frukost, rakning, annat').eq('organisation_id', activeOrgId),
                 supabase
                     .from('familjer')
-                    .select('id, familje_namn, make_namn, hustru_namn, make_personnummer, hustru_personnummer, mobil_nummer, ort, registreringsdatum, uttrad_datum, manuell_obetald, manuell_betalat_till, barn(namn, personnummer), betalningar(betalat_till_datum, created_at)')
+                    .select('id, familje_namn, make_namn, hustru_namn, make_personnummer, hustru_personnummer, mobil_nummer, adress, ort, post_kod, registreringsdatum, uttrad_datum, manuell_obetald, manuell_betalat_till, barn(namn, personnummer), betalningar(betalat_till_datum, created_at)')
                     .eq('organisation_id', activeOrgId),
             ])
             let families = familiesRes.data
             if (familiesRes.error && /manuell_obetald|manuell_betalat_till|uttrad_datum|registreringsdatum|schema cache|column/i.test(familiesRes.error.message)) {
                 const retry = await supabase
                     .from('familjer')
-                    .select('id, familje_namn, make_namn, hustru_namn, make_personnummer, hustru_personnummer, mobil_nummer, ort, barn(namn, personnummer), betalningar(betalat_till_datum, created_at)')
+                    .select('id, familje_namn, make_namn, hustru_namn, make_personnummer, hustru_personnummer, mobil_nummer, adress, ort, post_kod, barn(namn, personnummer), betalningar(betalat_till_datum, created_at)')
                     .eq('organisation_id', activeOrgId)
                 families = retry.data as typeof families
             }
@@ -127,7 +136,7 @@ export default function Dashboard() {
             let paidCount = 0
             let soonCount = 0
             let overdueCount = 0
-            const placeMap = new Map<string, number>()
+            const placeMap = new Map<string, { name: string; count: number }>()
 
             const bumpGroup = (group: 'adult' | 'youth' | 'child') => {
                 if (group === 'adult') adultCount += 1
@@ -138,8 +147,18 @@ export default function Dashboard() {
             const activeFamilies = (families ?? []).filter((f: any) => !f.uttrad_datum)
 
             for (const family of activeFamilies) {
-                const ort = (family.ort ?? '').trim()
-                if (ort) placeMap.set(ort, (placeMap.get(ort) ?? 0) + 1)
+                // Prefer ort; if empty, try last comma-separated part of adress (sometimes city is stored there).
+                const ortField = placeLabel(family.ort ?? '')
+                const addressCity = !ortField && family.adress
+                    ? placeLabel(String(family.adress).split(',').pop() ?? '')
+                    : ''
+                const placeName = ortField || addressCity
+                if (placeName && placeName.length >= 2 && !/^\d/.test(placeName)) {
+                    const key = placeKey(placeName)
+                    const existing = placeMap.get(key)
+                    if (existing) existing.count += 1
+                    else placeMap.set(key, { name: placeName, count: 1 })
+                }
 
                 if (family.make_namn) {
                     bumpGroup(ageGroupFromAge(ageFromPersonnummer(family.make_personnummer), true))
@@ -174,10 +193,8 @@ export default function Dashboard() {
                 else overdueCount += 1
             }
 
-            const places = [...placeMap.entries()]
-                .map(([name, count]) => ({ name, count }))
-                .sort((a, b) => b.count - a.count)
-                .slice(0, 8)
+            const places = [...placeMap.values()]
+                .sort((a, b) => b.count - a.count || a.name.localeCompare(b.name, 'sv'))
 
             setStats({
                 totalIncome: totalInc,
@@ -417,21 +434,24 @@ export default function Dashboard() {
 
             {stats.places.length > 0 && (
                 <>
-                    <h2 className="text-sm font-semibold uppercase tracking-wider text-muted-foreground mb-3">
-                        {t('page.dashboard.section_places')}
+                    <h2 className="text-sm font-semibold uppercase tracking-wider text-muted-foreground mb-3 flex items-center justify-between gap-3">
+                        <span>{t('page.dashboard.section_places')}</span>
+                        <span className="normal-case tracking-normal font-medium text-xs">
+                            {stats.places.length} {language === 'sv' ? 'orter' : 'places'}
+                        </span>
                     </h2>
                     <div className="stat-card mb-8">
-                        <div className="space-y-3">
+                        <div className="space-y-3 max-h-[28rem] overflow-y-auto pr-1">
                             {stats.places.map(place => {
                                 const max = stats.places[0]?.count || 1
                                 return (
                                     <div key={place.name}>
                                         <div className="flex items-center justify-between text-sm mb-1">
-                                            <span className="font-medium flex items-center gap-2">
-                                                <MapPin size={14} className="text-muted-foreground" />
-                                                {place.name}
+                                            <span className="font-medium flex items-center gap-2 min-w-0">
+                                                <MapPin size={14} className="text-muted-foreground flex-shrink-0" />
+                                                <span className="truncate">{place.name}</span>
                                             </span>
-                                            <span className="text-muted-foreground">
+                                            <span className="text-muted-foreground flex-shrink-0 ml-3">
                                                 {place.count} {place.count === 1 ? t('page.dashboard.family_one') : t('page.dashboard.family_many')}
                                             </span>
                                         </div>
