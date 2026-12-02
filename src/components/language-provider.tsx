@@ -330,7 +330,7 @@ const translations = {
         "form.payment.send_receipt_sms":  "Skicka kvitto via SMS",
         "form.payment.receipt_mobile":    "Mobilnummer för kvitto",
         "form.payment.receipt_sms_sent":  "SMS-kvitto skickat!",
-        "form.payment.receipt_sms_hint":  "Avsändaren blir KyrkaAvgift. Meddelandet tar med belopp och perioden.",
+        "form.payment.receipt_sms_hint":  "Avsändaren blir Kyrkan. Meddelandet tar med belopp och perioden.",
         "form.payment.no_mobile":         "Familjen har inget mobilnummer.",
 
         // Documents
@@ -756,7 +756,7 @@ const translations = {
         "form.payment.send_receipt_sms":  "Send receipt by SMS",
         "form.payment.receipt_mobile":    "Mobile number for the receipt",
         "form.payment.receipt_sms_sent":  "SMS receipt sent!",
-        "form.payment.receipt_sms_hint":  "The sender will be KyrkaAvgift. The message includes the amount and the period.",
+        "form.payment.receipt_sms_hint":  "The sender will be Kyrkan. The message includes the amount and the period.",
         "form.payment.no_mobile":         "The family has no mobile number.",
 
         // Documents
