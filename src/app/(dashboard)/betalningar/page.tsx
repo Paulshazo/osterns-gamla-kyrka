@@ -4,9 +4,8 @@ import { useEffect, useState, useMemo } from "react"
 import { createClient } from "@/utils/supabase/client"
 import {
     CreditCard, Search, Plus, RefreshCcw, CheckCircle2,
-    AlertCircle, Clock, FileSpreadsheet, FileText, Mail, Bell, MessageSquare, X, History
+    AlertCircle, Clock, FileSpreadsheet, FileText, Mail, Bell, MessageSquare, X
 } from "lucide-react"
-import { cn } from "@/lib/utils"
 import { format, isBefore, addDays, parseISO } from "date-fns"
 import { sv, enUS } from "date-fns/locale"
 import { PaymentForm } from "@/components/payment-form"
@@ -361,65 +360,48 @@ export default function BetalningarPage() {
                                             </td>
                                             <td>
                                                 <div className="flex flex-col items-end gap-1">
-                                                    {/* Inline feedback (success/error) */}
                                                     {fb && (
                                                         <span className={`text-xs font-medium px-2 py-0.5 rounded-full ${fb.ok ? 'bg-green-50 text-green-700' : 'bg-red-50 text-red-700'}`}>
                                                             {fb.msg}
                                                         </span>
                                                     )}
-                                                    <div className="flex items-center gap-1.5">
+                                                    <select
+                                                        className="input-premium w-auto min-w-[9.5rem] text-xs py-1.5"
+                                                        defaultValue=""
+                                                        disabled={sendingReminder === p.id}
+                                                        aria-label={language === 'sv' ? 'Välj åtgärd' : 'Choose action'}
+                                                        onChange={(e) => {
+                                                            const action = e.target.value
+                                                            e.target.value = ''
+                                                            if (action === 'reminder') setReminderTarget(p)
+                                                            else if (action === 'history') setHistoryTarget(p)
+                                                            else if (action === 'status') setStatusTarget(p)
+                                                            else if (action === 'manage') {
+                                                                setSelectedPayment({ familj_id: p.id })
+                                                                setShowForm(true)
+                                                            }
+                                                        }}
+                                                    >
+                                                        <option value="" disabled>
+                                                            {sendingReminder === p.id
+                                                                ? (language === 'sv' ? 'Skickar…' : 'Sending…')
+                                                                : (language === 'sv' ? 'Välj åtgärd' : 'Choose action')}
+                                                        </option>
                                                         {canEditPayments && isOverdue && (
-                                                            <button
-                                                                onClick={() => setReminderTarget(p)}
-                                                                disabled={sendingReminder === p.id}
-                                                                className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-semibold transition-all disabled:opacity-50"
-                                                                style={{
-                                                                    background: '#FEF2F2',
-                                                                    color: '#C0392B',
-                                                                    border: '1px solid #FECACA',
-                                                                }}
-                                                                onMouseEnter={e => (e.currentTarget.style.background = '#FEE2E2')}
-                                                                onMouseLeave={e => (e.currentTarget.style.background = '#FEF2F2')}
-                                                                title={t('action.send_reminder')}
-                                                            >
-                                                                {sendingReminder === p.id
-                                                                    ? <RefreshCcw size={12} className="animate-spin" />
-                                                                    : <Bell size={12} />}
+                                                            <option value="reminder">
                                                                 {language === 'sv' ? 'Påminnelse' : 'Reminder'}
-                                                            </button>
+                                                            </option>
                                                         )}
-                                                        <button
-                                                            onClick={() => setHistoryTarget(p)}
-                                                            className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-semibold border border-border hover:bg-secondary transition-colors"
-                                                            title={language === 'sv' ? 'Historik' : 'History'}
-                                                        >
-                                                            <History size={12} />
+                                                        <option value="history">
                                                             {language === 'sv' ? 'Historik' : 'History'}
-                                                        </button>
+                                                        </option>
                                                         {canEditPayments && (
-                                                            <>
-                                                                <button
-                                                                    onClick={() => setStatusTarget(p)}
-                                                                    className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-semibold border border-border hover:bg-secondary transition-colors"
-                                                                >
-                                                                    {t('action.edit_status')}
-                                                                </button>
-                                                                <button
-                                                                    onClick={() => {
-                                                                        setSelectedPayment({
-                                                                            familj_id: p.id,
-                                                                        })
-                                                                        setShowForm(true)
-                                                                    }}
-                                                                    className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-semibold text-primary-foreground"
-                                                                    style={{ background: '#1A1A1A' }}
-                                                                >
-                                                                    <CreditCard size={12} />
-                                                                    {t('action.manage')}
-                                                                </button>
-                                                            </>
+                                                            <option value="status">{t('action.edit_status')}</option>
                                                         )}
-                                                    </div>
+                                                        {canEditPayments && (
+                                                            <option value="manage">{t('action.manage')}</option>
+                                                        )}
+                                                    </select>
                                                 </div>
                                             </td>
                                         </tr>
