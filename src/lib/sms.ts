@@ -5,8 +5,8 @@ import {
     type MembershipSmsDue,
 } from "@/lib/payment-period"
 
-/** Shown as the sender on payment reminders and receipts. 11 characters. */
-export const PAYMENT_SMS_SENDER = "KyrkaAvgift"
+/** Shown as the sender on payment reminders and receipts (max 11 chars). */
+export const PAYMENT_SMS_SENDER = "Kyrkan"
 
 export const SMS_CONTACT_PHONE = "076-084 09 06"
 

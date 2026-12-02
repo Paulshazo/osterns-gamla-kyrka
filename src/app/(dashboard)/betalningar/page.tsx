@@ -468,7 +468,7 @@ export default function BetalningarPage() {
                                 <p className="text-sm text-muted-foreground">{t('reminder.choose')}</p>
                                 {smsText ? (
                                     <div className="rounded-[10px] border border-border p-3 text-sm whitespace-pre-wrap" style={{ background: '#F7F3EC' }}>
-                                        <div className="text-xs font-semibold uppercase tracking-wider text-muted-foreground mb-1">KyrkaAvgift</div>
+                                        <div className="text-xs font-semibold uppercase tracking-wider text-muted-foreground mb-1">Kyrkan</div>
                                         {smsText}
                                     </div>
                                 ) : (
