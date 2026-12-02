@@ -33,9 +33,11 @@ export function FamilyForm({ onClose, onSuccess, initialData }: FamilyFormProps)
         make_namn:            initialData?.make_namn            || "",
         make_personnummer:    initialData?.make_personnummer     || "",
         make_manads_avgift:   initialData?.make_manads_avgift   ?? DEFAULT_ADULT_FEE,
+        make_avgift_orsak:    initialData?.make_avgift_orsak    || "",
         hustru_namn:          initialData?.hustru_namn          || "",
         hustru_personnummer:  initialData?.hustru_personnummer  || "",
         hustru_manads_avgift: initialData?.hustru_manads_avgift ?? DEFAULT_ADULT_FEE,
+        hustru_avgift_orsak:  initialData?.hustru_avgift_orsak  || "",
         mobil_nummer:         initialData?.mobil_nummer         || "",
         mail:                 initialData?.mail                 || "",
         adress:               initialData?.adress               || "",
@@ -45,6 +47,8 @@ export function FamilyForm({ onClose, onSuccess, initialData }: FamilyFormProps)
         civilstand:           initialData?.civilstand           || "",
         registreringsdatum:   initialData?.registreringsdatum
             || (initialData?.id ? "2026-01-01" : toDateOnly(todayLocal())),
+        uttrad_datum:         initialData?.uttrad_datum         || "",
+        uttrad_orsak:         initialData?.uttrad_orsak         || "",
     })
 
     const [children, setChildren] = useState<any[]>(
@@ -74,14 +78,19 @@ export function FamilyForm({ onClose, onSuccess, initialData }: FamilyFormProps)
             setFamilyData(prev => ({
                 ...prev,
                 make_personnummer: pn,
-                make_manads_avgift: feeFromPn(pn, makeExempt, prev.make_manads_avgift),
+                // Keep manual fee when a reason is set; otherwise auto 100/200 from personnummer.
+                make_manads_avgift: prev.make_avgift_orsak?.trim()
+                    ? prev.make_manads_avgift
+                    : feeFromPn(pn, makeExempt, prev.make_manads_avgift),
             }))
             return
         }
         setFamilyData(prev => ({
             ...prev,
             hustru_personnummer: pn,
-            hustru_manads_avgift: feeFromPn(pn, hustruExempt, prev.hustru_manads_avgift),
+            hustru_manads_avgift: prev.hustru_avgift_orsak?.trim()
+                ? prev.hustru_manads_avgift
+                : feeFromPn(pn, hustruExempt, prev.hustru_manads_avgift),
         }))
     }
 
@@ -129,11 +138,12 @@ export function FamilyForm({ onClose, onSuccess, initialData }: FamilyFormProps)
             const adult = age !== null && age >= 18
             const under18 = age !== null && age < 18
             const exempt = adult && c.avgift_befriad
+            const keepManual = !!(c.avgift_orsak && String(c.avgift_orsak).trim())
             return {
                 ...c,
                 personnummer: pn,
                 avgift_befriad: under18 ? false : c.avgift_befriad,
-                manads_avgift: age === null
+                manads_avgift: keepManual || age === null
                     ? (c.avgift_befriad ? 0 : c.manads_avgift)
                     : feeFromPn(pn, exempt, adult ? DEFAULT_ADULT_FEE : DEFAULT_CHILD_FEE),
             }
@@ -378,10 +388,29 @@ export function FamilyForm({ onClose, onSuccess, initialData }: FamilyFormProps)
                                         </div>
                                         <div className="space-y-1.5">
                                             <label className="text-xs font-semibold text-muted-foreground uppercase">{t('form.family.fee')} (kr)</label>
-                                            <input type="text" readOnly tabIndex={-1} className="input-premium"
-                                                style={{ background: '#F7F3EC', color: makeExempt ? '#C0392B' : '#6B6355' }}
-                                                value={`${familyData.make_manads_avgift} kr`} />
+                                            <input
+                                                type="text"
+                                                inputMode="numeric"
+                                                className="input-premium"
+                                                disabled={makeExempt}
+                                                value={makeExempt ? '0' : String(familyData.make_manads_avgift ?? '')}
+                                                onChange={e => {
+                                                    setMakeExempt(false)
+                                                    set('make_manads_avgift', Number(e.target.value.replace(/[^\d]/g, '')) || 0)
+                                                }}
+                                            />
                                         </div>
+                                    </div>
+                                    <div className="space-y-1.5">
+                                        <label className="text-xs font-semibold text-muted-foreground uppercase">
+                                            {language === 'sv' ? 'Orsak till annan avgift' : 'Reason for adjusted fee'}
+                                        </label>
+                                        <input
+                                            className="input-premium"
+                                            value={familyData.make_avgift_orsak}
+                                            placeholder={language === 'sv' ? 'T.ex. nedsatt avgift' : 'E.g. reduced fee'}
+                                            onChange={e => set('make_avgift_orsak', e.target.value)}
+                                        />
                                     </div>
                                     <label className="flex items-start gap-2 text-sm cursor-pointer">
                                         <input type="checkbox" className="mt-1 rounded"
@@ -409,10 +438,29 @@ export function FamilyForm({ onClose, onSuccess, initialData }: FamilyFormProps)
                                         </div>
                                         <div className="space-y-1.5">
                                             <label className="text-xs font-semibold text-muted-foreground uppercase">{t('form.family.fee')} (kr)</label>
-                                            <input type="text" readOnly tabIndex={-1} className="input-premium"
-                                                style={{ background: '#F7F3EC', color: hustruExempt ? '#C0392B' : '#6B6355' }}
-                                                value={`${familyData.hustru_manads_avgift} kr`} />
+                                            <input
+                                                type="text"
+                                                inputMode="numeric"
+                                                className="input-premium"
+                                                disabled={hustruExempt}
+                                                value={hustruExempt ? '0' : String(familyData.hustru_manads_avgift ?? '')}
+                                                onChange={e => {
+                                                    setHustruExempt(false)
+                                                    set('hustru_manads_avgift', Number(e.target.value.replace(/[^\d]/g, '')) || 0)
+                                                }}
+                                            />
                                         </div>
+                                    </div>
+                                    <div className="space-y-1.5">
+                                        <label className="text-xs font-semibold text-muted-foreground uppercase">
+                                            {language === 'sv' ? 'Orsak till annan avgift' : 'Reason for adjusted fee'}
+                                        </label>
+                                        <input
+                                            className="input-premium"
+                                            value={familyData.hustru_avgift_orsak}
+                                            placeholder={language === 'sv' ? 'T.ex. nedsatt avgift' : 'E.g. reduced fee'}
+                                            onChange={e => set('hustru_avgift_orsak', e.target.value)}
+                                        />
                                     </div>
                                     <label className="flex items-start gap-2 text-sm cursor-pointer">
                                         <input type="checkbox" className="mt-1 rounded"
@@ -423,6 +471,36 @@ export function FamilyForm({ onClose, onSuccess, initialData }: FamilyFormProps)
                                             <span className="block text-xs text-muted-foreground">{t('form.family.fee_exempt_hint')}</span>
                                         </span>
                                     </label>
+                                </div>
+                            </div>
+
+                            <div className="space-y-3 p-4 rounded-[10px] border border-border" style={{ background: '#FFF8EE' }}>
+                                <h3 className="font-semibold text-sm uppercase tracking-wider text-muted-foreground">
+                                    {language === 'sv' ? 'Utträde' : 'Exit'}
+                                </h3>
+                                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                                    <div className="space-y-1.5">
+                                        <label className="text-xs font-semibold text-muted-foreground uppercase">
+                                            {language === 'sv' ? 'Datum för utträde' : 'Exit date'}
+                                        </label>
+                                        <input
+                                            type="date"
+                                            className="input-premium"
+                                            value={familyData.uttrad_datum}
+                                            onChange={e => set('uttrad_datum', e.target.value)}
+                                        />
+                                    </div>
+                                    <div className="space-y-1.5">
+                                        <label className="text-xs font-semibold text-muted-foreground uppercase">
+                                            {language === 'sv' ? 'Orsak' : 'Reason'}
+                                        </label>
+                                        <input
+                                            className="input-premium"
+                                            value={familyData.uttrad_orsak}
+                                            placeholder={language === 'sv' ? 'Valfritt' : 'Optional'}
+                                            onChange={e => set('uttrad_orsak', e.target.value)}
+                                        />
+                                    </div>
                                 </div>
                             </div>
                         </div>
@@ -466,10 +544,25 @@ export function FamilyForm({ onClose, onSuccess, initialData }: FamilyFormProps)
                                                 </div>
                                                 <div className="space-y-1">
                                                     <label className="text-xs font-semibold text-muted-foreground uppercase">{t('form.family.fee')}</label>
-                                                    <input type="text" readOnly tabIndex={-1} className="input-premium"
-                                                        style={{ background: '#F7F3EC', color: child.avgift_befriad ? '#C0392B' : '#6B6355' }}
-                                                        value={`${child.manads_avgift ?? 0} kr`} />
+                                                    <input
+                                                        type="text"
+                                                        inputMode="numeric"
+                                                        className="input-premium"
+                                                        disabled={!!child.avgift_befriad}
+                                                        value={child.avgift_befriad ? '0' : String(child.manads_avgift ?? '')}
+                                                        onChange={e => updateChild(child._key, 'manads_avgift', Number(e.target.value.replace(/[^\d]/g, '')) || 0)}
+                                                    />
                                                 </div>
+                                            </div>
+                                            <div className="space-y-1">
+                                                <label className="text-xs font-semibold text-muted-foreground uppercase">
+                                                    {language === 'sv' ? 'Orsak till annan avgift' : 'Reason for adjusted fee'}
+                                                </label>
+                                                <input
+                                                    className="input-premium"
+                                                    value={child.avgift_orsak ?? ''}
+                                                    onChange={e => updateChild(child._key, 'avgift_orsak', e.target.value)}
+                                                />
                                             </div>
                                             {childIsAdult && (
                                                 <label className="flex items-start gap-2 text-sm cursor-pointer">

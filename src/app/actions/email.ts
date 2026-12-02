@@ -15,6 +15,11 @@ import {
     membershipDueThroughPreviousMonth,
     swishPaymentUrl,
 } from "@/lib/payment-period"
+import { logMessageSend } from "@/lib/message-log"
+import {
+    birthdaySmsText,
+    jubileeSmsText,
+} from "@/lib/member-events"
 import {
     PAYMENT_SMS_SENDER,
     buildPaymentReceiptSms,
@@ -268,6 +273,7 @@ export async function sendPaymentReceiptAction(params: {
     validUntil: string
     reference: string | null
     betalningId: string
+    familyId?: string | null
 }) {
     try {
         const supabase = await createClient()
@@ -316,6 +322,15 @@ export async function sendPaymentReceiptAction(params: {
         await logEvent('email_sent', 'payment', params.betalningId, {
             to: params.recipientEmail,
             type: 'receipt',
+        })
+        await logMessageSend({
+            familyId: params.familyId ?? null,
+            betalningId: params.betalningId,
+            channel: 'email',
+            kind: 'receipt',
+            recipient: params.recipientEmail,
+            subject,
+            bodyPreview: text,
         })
 
         return { success: true }
@@ -449,6 +464,14 @@ export async function sendPaymentReminderAction(params: {
                     familje_namn: familyName,
                     amount: due.amount,
                     sender: PAYMENT_SMS_SENDER,
+                })
+                await logMessageSend({
+                    familyId: params.familyId,
+                    channel: 'sms',
+                    kind: 'reminder',
+                    recipient: mobile,
+                    subject: PAYMENT_SMS_SENDER,
+                    bodyPreview: text,
                 })
             } catch (err: any) {
                 problems.push(err.message ?? 'SMS kunde inte skickas.')
@@ -621,6 +644,14 @@ async function sendReminderEmail(input: {
             amount: due.amount,
             from_month: monthLabel,
             swish: MEMBERSHIP_SWISH_NUMBER,
+        })
+        await logMessageSend({
+            familyId,
+            channel: 'email',
+            kind: 'reminder',
+            recipient: recipientEmail,
+            subject,
+            bodyPreview: text,
         })
 }
 
@@ -849,6 +880,7 @@ export async function sendPaymentReceiptSmsAction(params: {
     validFrom?: string | null
     validUntil: string
     betalningId: string
+    familyId?: string | null
 }) {
     try {
         const supabase = await createClient()
@@ -869,8 +901,54 @@ export async function sendPaymentReceiptSmsAction(params: {
             summan: params.amount,
             betalat_till_datum: params.validUntil,
         })
+        await logMessageSend({
+            familyId: params.familyId ?? null,
+            betalningId: params.betalningId,
+            channel: 'sms',
+            kind: 'receipt',
+            recipient: normalizeSwedishMobile(params.mobile),
+            subject: PAYMENT_SMS_SENDER,
+            bodyPreview: text,
+        })
         return { success: true }
     } catch (err: any) {
         return { success: false, error: err.message }
+    }
+}
+
+export async function sendCelebrationSmsAction(input: {
+    familyId: string
+    mobile: string
+    kind: 'birthday' | 'jubilee'
+    personName: string
+    familyName: string
+    years?: number
+}) {
+    try {
+        const supabase = await createClient()
+        const { data: { user } } = await supabase.auth.getUser()
+        if (!user) return { success: false as const, error: 'Ej inloggad' }
+        const mobile = normalizeSwedishMobile(input.mobile)
+        if (!mobile) return { success: false as const, error: 'Ogiltigt mobilnummer' }
+        const text = input.kind === 'birthday'
+            ? birthdaySmsText(input.personName)
+            : jubileeSmsText(input.familyName, input.years ?? 1)
+        await sendElksSms({ from: PAYMENT_SMS_SENDER, to: mobile, message: text })
+        await logMessageSend({
+            familyId: input.familyId,
+            channel: 'sms',
+            kind: input.kind,
+            recipient: mobile,
+            subject: PAYMENT_SMS_SENDER,
+            bodyPreview: text,
+        })
+        await logEvent('sms_sent', 'family', input.familyId, {
+            to: mobile,
+            type: input.kind,
+            familje_namn: input.familyName,
+        })
+        return { success: true as const }
+    } catch (err: any) {
+        return { success: false as const, error: err.message ?? 'Kunde inte skicka SMS' }
     }
 }

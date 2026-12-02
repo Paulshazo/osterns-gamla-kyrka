@@ -26,12 +26,16 @@ interface Family {
     land: string | null
     make_personnummer: string | null
     make_manads_avgift: number
+    make_avgift_orsak?: string | null
     hustru_personnummer: string | null
     hustru_manads_avgift: number
+    hustru_avgift_orsak?: string | null
     created_at: string
     civilstand?: string | null
     registreringsdatum?: string | null
-    barn?: { namn?: string | null }[]
+    uttrad_datum?: string | null
+    uttrad_orsak?: string | null
+    barn?: { namn?: string | null; avgift_orsak?: string | null; manads_avgift?: number | null }[]
 }
 
 interface FullFamily extends Family { children: any[] }
@@ -61,6 +65,7 @@ export default function RegisterPage() {
     const [families, setFamilies] = useState<Family[]>([])
     const [loading, setLoading] = useState(true)
     const [searchQuery, setSearchQuery] = useState("")
+    const [memberFilter, setMemberFilter] = useState<'active' | 'exited' | 'all'>('active')
     const [showForm, setShowForm] = useState(false)
     const [selectedFamily, setSelectedFamily] = useState<FullFamily | null>(null)
     const [viewMode, setViewMode] = useState(false)
@@ -126,7 +131,10 @@ export default function RegisterPage() {
     useEffect(() => { fetchFamilies() }, [supabase, activeOrgId])
 
     const filteredFamilies = families.filter(f => {
+        if (memberFilter === 'active' && f.uttrad_datum) return false
+        if (memberFilter === 'exited' && !f.uttrad_datum) return false
         const q = searchQuery.toLowerCase()
+        if (!q) return true
         return f.familje_namn.toLowerCase().includes(q) ||
             (f.make_namn?.toLowerCase().includes(q) ?? false) ||
             (f.hustru_namn?.toLowerCase().includes(q) ?? false) ||
@@ -243,16 +251,27 @@ export default function RegisterPage() {
 
             {!canEditRegister && <ReadOnlyBanner />}
 
-            {/* Search */}
-            <div className="relative mb-5">
-                <Search size={15} className="absolute left-3 top-1/2 -translate-y-1/2 text-muted-foreground" />
-                <input
-                    type="text"
-                    placeholder={t('page.register.search')}
-                    value={searchQuery}
-                    onChange={(e) => setSearchQuery(e.target.value)}
-                    className="input-premium pl-9"
-                />
+            {/* Search + filter */}
+            <div className="flex flex-col sm:flex-row gap-3 mb-5">
+                <div className="relative flex-1">
+                    <Search size={15} className="absolute left-3 top-1/2 -translate-y-1/2 text-muted-foreground" />
+                    <input
+                        type="text"
+                        placeholder={t('page.register.search')}
+                        value={searchQuery}
+                        onChange={(e) => setSearchQuery(e.target.value)}
+                        className="input-premium pl-9"
+                    />
+                </div>
+                <select
+                    className="input-premium w-full sm:w-auto text-sm"
+                    value={memberFilter}
+                    onChange={(e) => setMemberFilter(e.target.value as typeof memberFilter)}
+                >
+                    <option value="active">{language === 'sv' ? 'Aktiva medlemmar' : 'Active members'}</option>
+                    <option value="exited">{language === 'sv' ? 'Utträdda' : 'Exited'}</option>
+                    <option value="all">{language === 'sv' ? 'Alla' : 'All'}</option>
+                </select>
             </div>
 
             {/* Table */}
@@ -282,8 +301,20 @@ export default function RegisterPage() {
                                 ))
                             ) : filteredFamilies.length > 0 ? (
                                 filteredFamilies.map(f => (
-                                    <tr key={f.id}>
-                                        <td className="font-semibold">{f.familje_namn}</td>
+                                    <tr key={f.id} className={f.uttrad_datum ? 'opacity-70' : undefined}>
+                                        <td className="font-semibold">
+                                            <div className="flex items-center gap-2 flex-wrap">
+                                                <span>{f.familje_namn}</span>
+                                                {f.uttrad_datum && (
+                                                    <span
+                                                        className="text-[10px] font-bold uppercase tracking-wide px-1.5 py-0.5 rounded"
+                                                        style={{ background: '#F8D7DA', color: '#C0392B' }}
+                                                    >
+                                                        {language === 'sv' ? 'Utträde' : 'Exited'}
+                                                    </span>
+                                                )}
+                                            </div>
+                                        </td>
                                         <td>
                                             {f.make_namn || f.hustru_namn ? (
                                                 <>
@@ -447,6 +478,9 @@ export default function RegisterPage() {
                                         [language === 'sv' ? 'Land' : 'Country', selectedFamily.land ?? 'Sverige'],
                                         [language === 'sv' ? 'Civilstånd' : 'Marital status', maritalLabel(selectedFamily.civilstand, language)],
                                         [language === 'sv' ? 'Registreringsdatum' : 'Registered', formatRegDate(selectedFamily.registreringsdatum)],
+                                        [language === 'sv' ? 'Utträde' : 'Exit', selectedFamily.uttrad_datum
+                                            ? `${formatRegDate(selectedFamily.uttrad_datum)}${selectedFamily.uttrad_orsak ? ` — ${selectedFamily.uttrad_orsak}` : ''}`
+                                            : (language === 'sv' ? 'Aktiv medlem' : 'Active member')],
                                     ].map(([label, value]) => (
                                         <div key={label} className="bg-secondary rounded-[10px] p-3">
                                             <div className="text-xs text-muted-foreground mb-1">{label}</div>
@@ -472,6 +506,11 @@ export default function RegisterPage() {
                                                     ? (language === 'sv' ? 'Befriad (kyrkotjänst)' : 'Exempt (church service)')
                                                     : `${selectedFamily.make_manads_avgift} kr/mån`}
                                             </div>
+                                            {selectedFamily.make_avgift_orsak && (
+                                                <div className="text-xs text-muted-foreground mt-1">
+                                                    {language === 'sv' ? 'Orsak' : 'Reason'}: {selectedFamily.make_avgift_orsak}
+                                                </div>
+                                            )}
                                         </div>
                                     )}
                                     {selectedFamily.hustru_namn && (
@@ -483,6 +522,11 @@ export default function RegisterPage() {
                                                     ? (language === 'sv' ? 'Befriad (kyrkotjänst)' : 'Exempt (church service)')
                                                     : `${selectedFamily.hustru_manads_avgift} kr/mån`}
                                             </div>
+                                            {selectedFamily.hustru_avgift_orsak && (
+                                                <div className="text-xs text-muted-foreground mt-1">
+                                                    {language === 'sv' ? 'Orsak' : 'Reason'}: {selectedFamily.hustru_avgift_orsak}
+                                                </div>
+                                            )}
                                         </div>
                                     )}
                                 </div>
@@ -506,6 +550,11 @@ export default function RegisterPage() {
                                                         ? (language === 'sv' ? 'Befriad (kyrkotjänst)' : 'Exempt (church service)')
                                                         : `${child.manads_avgift} kr/mån`}
                                                 </div>
+                                                {child.avgift_orsak && (
+                                                    <div className="text-xs text-muted-foreground mt-1">
+                                                        {language === 'sv' ? 'Orsak' : 'Reason'}: {child.avgift_orsak}
+                                                    </div>
+                                                )}
                                             </div>
                                         ))}
                                     </div>

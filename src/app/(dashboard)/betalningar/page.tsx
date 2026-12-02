@@ -4,12 +4,13 @@ import { useEffect, useState, useMemo } from "react"
 import { createClient } from "@/utils/supabase/client"
 import {
     CreditCard, Search, Plus, RefreshCcw, CheckCircle2,
-    AlertCircle, Clock, FileSpreadsheet, FileText, Mail, Bell, MessageSquare, X
+    AlertCircle, Clock, FileSpreadsheet, FileText, Mail, Bell, MessageSquare, X, History
 } from "lucide-react"
 import { cn } from "@/lib/utils"
 import { format, isBefore, addDays, parseISO } from "date-fns"
 import { sv, enUS } from "date-fns/locale"
 import { PaymentForm } from "@/components/payment-form"
+import { PaymentHistory } from "@/components/payment-history"
 import { useLanguage } from "@/components/language-provider"
 import { exportToExcel, exportToPDF } from "@/lib/export"
 import { sendPaymentReminderAction } from "@/app/actions/email"
@@ -34,6 +35,7 @@ export default function BetalningarPage() {
     const [showForm, setShowForm] = useState(false)
     const [selectedPayment, setSelectedPayment] = useState<any>(null)
     const [statusTarget, setStatusTarget] = useState<any>(null)
+    const [historyTarget, setHistoryTarget] = useState<any>(null)
     const [exporting, setExporting] = useState(false)
     const [sendingReminder, setSendingReminder] = useState<string | null>(null)
     const [reminderTarget, setReminderTarget] = useState<any>(null)
@@ -43,7 +45,7 @@ export default function BetalningarPage() {
         if (!supabase || !activeOrgId) return
         setLoading(true)
         const selectWithManual = `
-                id, familje_namn, make_namn, hustru_namn, mail, mobil_nummer, registreringsdatum,
+                id, familje_namn, make_namn, hustru_namn, mail, mobil_nummer, registreringsdatum, uttrad_datum,
                 make_manads_avgift, hustru_manads_avgift,
                 manuell_obetald, manuell_betalat_till,
                 betalningar(id, total_manads_avgift, total_ars_avgift, summan, betalat_till_datum, betalat_via, betalnings_referens, created_at),
@@ -60,7 +62,7 @@ export default function BetalningarPage() {
             .select(selectWithManual)
             .eq('organisation_id', activeOrgId)
             .order('familje_namn', { ascending: true })
-        if (error && /manuell_obetald|manuell_betalat_till|registreringsdatum|schema cache|column/i.test(error.message)) {
+        if (error && /manuell_obetald|manuell_betalat_till|registreringsdatum|uttrad_datum|schema cache|column/i.test(error.message)) {
             const retry = await supabase
                 .from('familjer')
                 .select(selectBase)
@@ -69,7 +71,7 @@ export default function BetalningarPage() {
             data = retry.data as typeof data
         }
 
-        const processed = (data ?? []).map((f: any) => {
+        const processed = (data ?? []).filter((f: any) => !f.uttrad_datum).map((f: any) => {
             const latest = latestPayment(f.betalningar as Array<{
                 id?: string
                 betalat_till_datum?: string | null
@@ -386,6 +388,14 @@ export default function BetalningarPage() {
                                                                 {language === 'sv' ? 'Påminnelse' : 'Reminder'}
                                                             </button>
                                                         )}
+                                                        <button
+                                                            onClick={() => setHistoryTarget(p)}
+                                                            className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-semibold border border-border hover:bg-secondary transition-colors"
+                                                            title={language === 'sv' ? 'Historik' : 'History'}
+                                                        >
+                                                            <History size={12} />
+                                                            {language === 'sv' ? 'Historik' : 'History'}
+                                                        </button>
                                                         {canEditPayments && (
                                                             <>
                                                                 <button
@@ -444,6 +454,14 @@ export default function BetalningarPage() {
                     currentlyUnpaid={!statusTarget.paid_until}
                     onClose={() => setStatusTarget(null)}
                     onSuccess={() => { setStatusTarget(null); fetchPayments() }}
+                />
+            )}
+
+            {historyTarget && (
+                <PaymentHistory
+                    familyId={historyTarget.id}
+                    familyName={historyTarget.familje_namn}
+                    onClose={() => setHistoryTarget(null)}
                 />
             )}
 

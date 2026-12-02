@@ -5,12 +5,16 @@ import { createClient } from "@/utils/supabase/client"
 import {
     TrendingUp, TrendingDown, Wallet, Users, Users2,
     UserRound, Baby, GraduationCap, CheckCircle2, Clock, AlertCircle, MapPin,
+    Cake, Award, MessageSquare, RefreshCcw,
 } from "lucide-react"
 import { addDays, isBefore, parseISO } from "date-fns"
 import { useLanguage } from "@/components/language-provider"
 import { useActiveOrg } from "@/hooks/useActiveOrg"
 import { ageFromPersonnummer, ageGroupFromAge, sexFromPersonnummer } from "@/lib/personnummer"
 import { effectivePaidUntil, latestPayment } from "@/lib/payment-period"
+import { upcomingBirthdays, upcomingJubilees, type UpcomingPersonEvent } from "@/lib/member-events"
+import { sendCelebrationSmsAction } from "@/app/actions/email"
+import { normalizeSwedishMobile } from "@/lib/sms"
 
 type PlaceCount = { name: string; count: number }
 
@@ -28,6 +32,10 @@ type DashboardStats = {
     soonCount: number
     overdueCount: number
     places: PlaceCount[]
+    incomeByCategory: { medlems_avgift: number; gavor: number; ungdomar: number; annat: number }
+    expenseByCategory: { hyra: number; frukost: number; rakning: number; annat: number }
+    birthdays: UpcomingPersonEvent[]
+    jubilees: UpcomingPersonEvent[]
 }
 
 const emptyStats: DashboardStats = {
@@ -44,6 +52,10 @@ const emptyStats: DashboardStats = {
     soonCount: 0,
     overdueCount: 0,
     places: [],
+    incomeByCategory: { medlems_avgift: 0, gavor: 0, ungdomar: 0, annat: 0 },
+    expenseByCategory: { hyra: 0, frukost: 0, rakning: 0, annat: 0 },
+    birthdays: [],
+    jubilees: [],
 }
 
 function paymentBucket(paidUntil: string | null): 'paid' | 'soon' | 'overdue' {
@@ -59,10 +71,13 @@ export default function Dashboard() {
     const supabase = useMemo(() => {
         try { return createClient() } catch { return null }
     }, [])
-    const { t } = useLanguage()
-    const { activeOrgId } = useActiveOrg()
+    const { t, language } = useLanguage()
+    const { activeOrgId, canEdit } = useActiveOrg()
     const [stats, setStats] = useState<DashboardStats>(emptyStats)
     const [loading, setLoading] = useState(true)
+    const [financeFilter, setFinanceFilter] = useState<'all' | 'income' | 'expenses'>('all')
+    const [sendingEvent, setSendingEvent] = useState<string | null>(null)
+    const [eventFeedback, setEventFeedback] = useState<string | null>(null)
 
     useEffect(() => {
         if (!supabase || !activeOrgId) return
@@ -73,24 +88,36 @@ export default function Dashboard() {
                 { data: expenses },
                 familiesRes,
             ] = await Promise.all([
-                supabase.from('intakter').select('total').eq('organisation_id', activeOrgId),
-                supabase.from('utgifter').select('total').eq('organisation_id', activeOrgId),
+                supabase.from('intakter').select('total, medlems_avgift, gavor, ungdomar, annat').eq('organisation_id', activeOrgId),
+                supabase.from('utgifter').select('total, hyra, frukost, rakning, annat').eq('organisation_id', activeOrgId),
                 supabase
                     .from('familjer')
-                    .select('make_namn, hustru_namn, make_personnummer, hustru_personnummer, ort, manuell_obetald, manuell_betalat_till, barn(personnummer), betalningar(betalat_till_datum, created_at)')
+                    .select('id, familje_namn, make_namn, hustru_namn, make_personnummer, hustru_personnummer, mobil_nummer, ort, registreringsdatum, uttrad_datum, manuell_obetald, manuell_betalat_till, barn(namn, personnummer), betalningar(betalat_till_datum, created_at)')
                     .eq('organisation_id', activeOrgId),
             ])
             let families = familiesRes.data
-            if (familiesRes.error && /manuell_obetald|manuell_betalat_till|schema cache|column/i.test(familiesRes.error.message)) {
+            if (familiesRes.error && /manuell_obetald|manuell_betalat_till|uttrad_datum|registreringsdatum|schema cache|column/i.test(familiesRes.error.message)) {
                 const retry = await supabase
                     .from('familjer')
-                    .select('make_namn, hustru_namn, make_personnummer, hustru_personnummer, ort, barn(personnummer), betalningar(betalat_till_datum, created_at)')
+                    .select('id, familje_namn, make_namn, hustru_namn, make_personnummer, hustru_personnummer, mobil_nummer, ort, barn(namn, personnummer), betalningar(betalat_till_datum, created_at)')
                     .eq('organisation_id', activeOrgId)
                 families = retry.data as typeof families
             }
 
             const totalInc = income?.reduce((s, i) => s + (i.total ?? 0), 0) ?? 0
             const totalExp = expenses?.reduce((s, e) => s + (e.total ?? 0), 0) ?? 0
+            const incomeByCategory = {
+                medlems_avgift: income?.reduce((s, i) => s + (i.medlems_avgift ?? 0), 0) ?? 0,
+                gavor: income?.reduce((s, i) => s + (i.gavor ?? 0), 0) ?? 0,
+                ungdomar: income?.reduce((s, i) => s + (i.ungdomar ?? 0), 0) ?? 0,
+                annat: income?.reduce((s, i) => s + (i.annat ?? 0), 0) ?? 0,
+            }
+            const expenseByCategory = {
+                hyra: expenses?.reduce((s, e) => s + (e.hyra ?? 0), 0) ?? 0,
+                frukost: expenses?.reduce((s, e) => s + (e.frukost ?? 0), 0) ?? 0,
+                rakning: expenses?.reduce((s, e) => s + (e.rakning ?? 0), 0) ?? 0,
+                annat: expenses?.reduce((s, e) => s + (e.annat ?? 0), 0) ?? 0,
+            }
 
             let adultCount = 0
             let youthCount = 0
@@ -108,7 +135,9 @@ export default function Dashboard() {
                 else childCount += 1
             }
 
-            for (const family of families ?? []) {
+            const activeFamilies = (families ?? []).filter((f: any) => !f.uttrad_datum)
+
+            for (const family of activeFamilies) {
                 const ort = (family.ort ?? '').trim()
                 if (ort) placeMap.set(ort, (placeMap.get(ort) ?? 0) + 1)
 
@@ -153,7 +182,7 @@ export default function Dashboard() {
             setStats({
                 totalIncome: totalInc,
                 totalExpenses: totalExp,
-                familyCount: families?.length ?? 0,
+                familyCount: activeFamilies.length,
                 memberCount: adultCount + youthCount + childCount,
                 adultCount,
                 youthCount,
@@ -164,11 +193,38 @@ export default function Dashboard() {
                 soonCount,
                 overdueCount,
                 places,
+                incomeByCategory,
+                expenseByCategory,
+                birthdays: upcomingBirthdays((families ?? []) as any),
+                jubilees: upcomingJubilees((families ?? []) as any),
             })
             setLoading(false)
         }
         fetchStats()
     }, [supabase, activeOrgId])
+
+    const sendCelebration = async (event: UpcomingPersonEvent) => {
+        const mobile = normalizeSwedishMobile(event.mobile)
+        if (!mobile) {
+            setEventFeedback(language === 'sv' ? 'Saknar mobilnummer.' : 'Missing mobile number.')
+            return
+        }
+        const key = `${event.kind}-${event.familyId}-${event.personName}`
+        setSendingEvent(key)
+        const result = await sendCelebrationSmsAction({
+            familyId: event.familyId,
+            mobile,
+            kind: event.kind,
+            personName: event.personName,
+            familyName: event.familyName,
+            years: event.years,
+        })
+        setSendingEvent(null)
+        setEventFeedback(result.success
+            ? (language === 'sv' ? 'SMS skickat!' : 'SMS sent!')
+            : (result.error ?? (language === 'sv' ? 'Kunde inte skicka.' : 'Could not send.')))
+        setTimeout(() => setEventFeedback(null), 4000)
+    }
 
     const remaining = stats.totalIncome - stats.totalExpenses
 
@@ -397,7 +453,7 @@ export default function Dashboard() {
             )}
 
             {!loading && stats.totalIncome > 0 && (
-                <div className="stat-card">
+                <div className="stat-card mb-8">
                     <div className="flex items-center justify-between mb-3">
                         <div className="stat-label">
                             {remaining >= 0 ? '✓ Positiv kassabalans' : '⚠ Negativ kassabalans'}
@@ -423,6 +479,164 @@ export default function Dashboard() {
                     </div>
                 </div>
             )}
+
+            <h2 className="text-sm font-semibold uppercase tracking-wider text-muted-foreground mb-3">
+                {language === 'sv' ? 'Intäkter och utgifter per kategori' : 'Income and expenses by category'}
+            </h2>
+            <div className="flex gap-2 mb-4">
+                {([
+                    ['all', language === 'sv' ? 'Alla' : 'All'],
+                    ['income', language === 'sv' ? 'Intäkter' : 'Income'],
+                    ['expenses', language === 'sv' ? 'Utgifter' : 'Expenses'],
+                ] as const).map(([value, label]) => (
+                    <button
+                        key={value}
+                        type="button"
+                        onClick={() => setFinanceFilter(value)}
+                        className="px-3 py-1.5 rounded-[10px] text-xs font-semibold border transition-colors"
+                        style={financeFilter === value
+                            ? { background: '#1A1A1A', color: 'white', borderColor: 'transparent' }
+                            : { background: 'white', color: '#6B6355', borderColor: '#E5E0D8' }}
+                    >
+                        {label}
+                    </button>
+                ))}
+            </div>
+            <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 mb-8">
+                {(financeFilter === 'all' || financeFilter === 'income') && (
+                    <div className="stat-card">
+                        <div className="stat-label mb-3" style={{ color: '#2C7A4B' }}>
+                            {language === 'sv' ? 'Intäkter' : 'Income'}
+                        </div>
+                        <div className="space-y-2">
+                            {[
+                                [language === 'sv' ? 'Medlemsavgift' : 'Membership', stats.incomeByCategory.medlems_avgift],
+                                [language === 'sv' ? 'Gåvor' : 'Gifts', stats.incomeByCategory.gavor],
+                                [language === 'sv' ? 'Ungdom' : 'Youth', stats.incomeByCategory.ungdomar],
+                                [language === 'sv' ? 'Annat' : 'Other', stats.incomeByCategory.annat],
+                            ].map(([label, amount]) => (
+                                <div key={String(label)} className="flex justify-between text-sm">
+                                    <span className="text-muted-foreground">{label}</span>
+                                    <span className="font-semibold">{Number(amount).toLocaleString('sv-SE')} kr</span>
+                                </div>
+                            ))}
+                        </div>
+                    </div>
+                )}
+                {(financeFilter === 'all' || financeFilter === 'expenses') && (
+                    <div className="stat-card">
+                        <div className="stat-label mb-3" style={{ color: '#C0392B' }}>
+                            {language === 'sv' ? 'Utgifter' : 'Expenses'}
+                        </div>
+                        <div className="space-y-2">
+                            {[
+                                [language === 'sv' ? 'Hyra' : 'Rent', stats.expenseByCategory.hyra],
+                                [language === 'sv' ? 'Frukost' : 'Breakfast', stats.expenseByCategory.frukost],
+                                [language === 'sv' ? 'Räkningar' : 'Bills', stats.expenseByCategory.rakning],
+                                [language === 'sv' ? 'Annat' : 'Other', stats.expenseByCategory.annat],
+                            ].map(([label, amount]) => (
+                                <div key={String(label)} className="flex justify-between text-sm">
+                                    <span className="text-muted-foreground">{label}</span>
+                                    <span className="font-semibold">{Number(amount).toLocaleString('sv-SE')} kr</span>
+                                </div>
+                            ))}
+                        </div>
+                    </div>
+                )}
+            </div>
+
+            <h2 className="text-sm font-semibold uppercase tracking-wider text-muted-foreground mb-3">
+                {language === 'sv' ? 'Kommande födelsedagar' : 'Upcoming birthdays'}
+            </h2>
+            <div className="stat-card mb-8">
+                {eventFeedback && (
+                    <div className="mb-3 text-sm font-medium" style={{ color: '#2C7A4B' }}>{eventFeedback}</div>
+                )}
+                {loading ? (
+                    <div className="h-16 bg-secondary rounded animate-pulse" />
+                ) : stats.birthdays.length === 0 ? (
+                    <p className="text-sm text-muted-foreground">
+                        {language === 'sv' ? 'Inga födelsedagar de närmaste 30 dagarna.' : 'No birthdays in the next 30 days.'}
+                    </p>
+                ) : (
+                    <div className="space-y-3">
+                        {stats.birthdays.map(event => {
+                            const key = `${event.kind}-${event.familyId}-${event.personName}`
+                            return (
+                                <div key={key} className="flex items-center justify-between gap-3">
+                                    <div className="flex items-center gap-3 min-w-0">
+                                        <div className="w-9 h-9 rounded-xl flex items-center justify-center flex-shrink-0" style={{ background: '#FEF3C7' }}>
+                                            <Cake size={16} style={{ color: '#B45309' }} />
+                                        </div>
+                                        <div className="min-w-0">
+                                            <div className="font-semibold text-sm truncate">{event.personName}</div>
+                                            <div className="text-xs text-muted-foreground truncate">
+                                                {event.label} · {event.years} {language === 'sv' ? 'år' : 'years'} · {event.familyName}
+                                            </div>
+                                        </div>
+                                    </div>
+                                    {canEdit('payments') && (
+                                        <button
+                                            type="button"
+                                            disabled={sendingEvent === key || !normalizeSwedishMobile(event.mobile)}
+                                            onClick={() => sendCelebration(event)}
+                                            className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-semibold border border-border hover:bg-secondary disabled:opacity-50"
+                                        >
+                                            {sendingEvent === key ? <RefreshCcw size={12} className="animate-spin" /> : <MessageSquare size={12} />}
+                                            SMS
+                                        </button>
+                                    )}
+                                </div>
+                            )
+                        })}
+                    </div>
+                )}
+            </div>
+
+            <h2 className="text-sm font-semibold uppercase tracking-wider text-muted-foreground mb-3">
+                {language === 'sv' ? 'Kommande jubileum' : 'Upcoming jubilees'}
+            </h2>
+            <div className="stat-card mb-8">
+                {loading ? (
+                    <div className="h-16 bg-secondary rounded animate-pulse" />
+                ) : stats.jubilees.length === 0 ? (
+                    <p className="text-sm text-muted-foreground">
+                        {language === 'sv' ? 'Inga jubileum de närmaste 30 dagarna.' : 'No jubilees in the next 30 days.'}
+                    </p>
+                ) : (
+                    <div className="space-y-3">
+                        {stats.jubilees.map(event => {
+                            const key = `${event.kind}-${event.familyId}-${event.years}`
+                            return (
+                                <div key={key} className="flex items-center justify-between gap-3">
+                                    <div className="flex items-center gap-3 min-w-0">
+                                        <div className="w-9 h-9 rounded-xl flex items-center justify-center flex-shrink-0" style={{ background: '#EDE9FE' }}>
+                                            <Award size={16} style={{ color: '#6D28D9' }} />
+                                        </div>
+                                        <div className="min-w-0">
+                                            <div className="font-semibold text-sm truncate">{event.familyName}</div>
+                                            <div className="text-xs text-muted-foreground truncate">
+                                                {event.label} · {event.years} {language === 'sv' ? 'år som medlem' : 'years as member'}
+                                            </div>
+                                        </div>
+                                    </div>
+                                    {canEdit('payments') && (
+                                        <button
+                                            type="button"
+                                            disabled={sendingEvent === key || !normalizeSwedishMobile(event.mobile)}
+                                            onClick={() => sendCelebration(event)}
+                                            className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-semibold border border-border hover:bg-secondary disabled:opacity-50"
+                                        >
+                                            {sendingEvent === key ? <RefreshCcw size={12} className="animate-spin" /> : <MessageSquare size={12} />}
+                                            SMS
+                                        </button>
+                                    )}
+                                </div>
+                            )
+                        })}
+                    </div>
+                )}
+            </div>
         </div>
     )
 }

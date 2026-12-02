@@ -3,7 +3,6 @@
 import { useEffect, useState, useMemo } from "react"
 import { createClient } from "@/utils/supabase/client"
 import { TrendingUp, Plus, RefreshCcw, FileSpreadsheet, FileText, X, Edit2, Trash2 } from "lucide-react"
-import { getISOWeek } from "date-fns"
 import { useLanguage } from "@/components/language-provider"
 import { exportToExcel, exportToPDF } from "@/lib/export"
 import { useActiveOrg } from "@/hooks/useActiveOrg"
@@ -32,6 +31,7 @@ export default function IntakterPage() {
     const [items, setItems] = useState<any[]>([])
     const [loading, setLoading] = useState(true)
     const [selectedMonth, setSelectedMonth] = useState("Alla")
+    const [categoryFilter, setCategoryFilter] = useState<"all" | "medlems_avgift" | "gavor" | "ungdomar" | "annat">("all")
     const [showForm, setShowForm] = useState(false)
     const [editing, setEditing] = useState<any | null>(null)
     const [deleting, setDeleting] = useState<any | null>(null)
@@ -61,14 +61,35 @@ export default function IntakterPage() {
         return acc
     }, {})
 
-    const grandTotal = items.reduce((s, i) => s + (i.total ?? 0), 0)
+    const incomeCategories = (item: any) => {
+        const parts: { key: string; label: string; amount: number }[] = []
+        const add = (key: string, label: string, value: unknown) => {
+            const amount = Number(value) || 0
+            if (amount > 0) parts.push({ key, label, amount })
+        }
+        add('medlems_avgift', t('page.income.membership_fees'), item.medlems_avgift)
+        add('gavor', t('page.income.gifts'), item.gavor)
+        add('ungdomar', t('page.income.youth'), item.ungdomar)
+        add('annat', t('page.income.other'), item.annat)
+        return parts
+    }
+
+    const filteredItems = items.filter(item => {
+        if (categoryFilter === 'all') return true
+        return Number(item[categoryFilter]) > 0
+    })
+
+    const grandTotal = filteredItems.reduce((s, i) => {
+        if (categoryFilter === 'all') return s + (i.total ?? 0)
+        return s + (Number(i[categoryFilter]) || 0)
+    }, 0)
 
     const handleExcelExport = async () => {
         if (!canExport) return
         setExporting(true)
         try {
-            const headers = [language === 'sv' ? 'Datum' : 'Date', language === 'sv' ? 'Månad' : 'Month', 'Vecka', language === 'sv' ? 'Källa' : 'Source', language === 'sv' ? 'Gåvor' : 'Gifts', language === 'sv' ? 'Ungdom' : 'Youth', language === 'sv' ? 'Annat' : 'Other', 'Total kr']
-            const rows = items.map(i => [i.datum, i.manad, i.vecka, i.rapporterat_av ?? '', i.gavor ?? 0, i.ungdomar ?? 0, i.annat ?? 0, i.total ?? 0])
+            const headers = [language === 'sv' ? 'Datum' : 'Date', language === 'sv' ? 'Månad' : 'Month', language === 'sv' ? 'Kategorier' : 'Categories', language === 'sv' ? 'Gåvor' : 'Gifts', language === 'sv' ? 'Ungdom' : 'Youth', language === 'sv' ? 'Annat' : 'Other', 'Total kr']
+            const rows = filteredItems.map(i => [i.datum, i.manad, incomeCategories(i).map(p => `${p.label} ${p.amount} kr`).join(', '), i.gavor ?? 0, i.ungdomar ?? 0, i.annat ?? 0, i.total ?? 0])
             await exportToExcel('Intakter', language === 'sv' ? 'Intäkter' : 'Income', headers, rows)
         } finally { setExporting(false) }
     }
@@ -77,8 +98,8 @@ export default function IntakterPage() {
         if (!canExport) return
         setExporting(true)
         try {
-            const headers = [language === 'sv' ? 'Datum' : 'Date', language === 'sv' ? 'Månad' : 'Month', 'Vecka', 'Total kr']
-            const rows = items.map(i => [i.datum, i.manad, `V.${i.vecka}`, `${i.total ?? 0} kr`])
+            const headers = [language === 'sv' ? 'Datum' : 'Date', language === 'sv' ? 'Månad' : 'Month', language === 'sv' ? 'Kategorier' : 'Categories', 'Total kr']
+            const rows = filteredItems.map(i => [i.datum, i.manad, incomeCategories(i).map(p => p.label).join(', ') || '—', `${i.total ?? 0} kr`])
             await exportToPDF('Intakter', language === 'sv' ? 'Intäkter' : 'Income', headers, rows)
         } finally { setExporting(false) }
     }
@@ -143,45 +164,68 @@ export default function IntakterPage() {
             <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
                 <div className="lg:col-span-2">
                     <div className="bg-card border border-border rounded-[14px] overflow-hidden shadow-sm">
-                        <div className="flex items-center justify-between px-5 py-4 border-b border-border">
+                        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 px-5 py-4 border-b border-border">
                             <div className="flex items-center gap-2 font-semibold text-sm">
                                 <TrendingUp size={16} style={{ color: '#2C7A4B' }} />
-                                {t('page.income.weekly')}
+                                {t('page.income.summary')}
                             </div>
-                            <select className="input-premium w-auto text-sm py-1.5" value={selectedMonth} onChange={(e) => setSelectedMonth(e.target.value)}>
-                                <option value="Alla">{t('page.income.all_months')}</option>
-                                {months.map(m => <option key={m} value={m}>{m}</option>)}
-                            </select>
+                            <div className="flex flex-wrap gap-2">
+                                <select className="input-premium w-auto text-sm py-1.5" value={categoryFilter} onChange={(e) => setCategoryFilter(e.target.value as typeof categoryFilter)}>
+                                    <option value="all">{language === 'sv' ? 'Alla kategorier' : 'All categories'}</option>
+                                    <option value="medlems_avgift">{t('page.income.membership_fees')}</option>
+                                    <option value="gavor">{t('page.income.gifts')}</option>
+                                    <option value="ungdomar">{t('page.income.youth')}</option>
+                                    <option value="annat">{t('page.income.other')}</option>
+                                </select>
+                                <select className="input-premium w-auto text-sm py-1.5" value={selectedMonth} onChange={(e) => setSelectedMonth(e.target.value)}>
+                                    <option value="Alla">{t('page.income.all_months')}</option>
+                                    {months.map(m => <option key={m} value={m}>{m}</option>)}
+                                </select>
+                            </div>
                         </div>
                         <div className="overflow-x-auto table-scroll-wrapper">
                             <table className="premium-table">
                                 <thead>
                                     <tr>
                                         <th>{t('page.income.date_month')}</th>
-                                        <th>V.</th>
                                         <th>{t('table.total')}</th>
-                                        <th>{t('page.income.source')}</th>
+                                        <th>{language === 'sv' ? 'Kategorier' : 'Categories'}</th>
                                         {canEditIncome && <th className="text-right">{language === 'sv' ? 'Åtgärder' : 'Actions'}</th>}
                                     </tr>
                                 </thead>
                                 <tbody>
                                     {loading ? (
                                         Array.from({ length: 3 }).map((_, i) => (
-                                            <tr key={i}><td colSpan={canEditIncome ? 5 : 4}><div className="h-4 bg-secondary rounded animate-pulse" /></td></tr>
+                                            <tr key={i}><td colSpan={canEditIncome ? 4 : 3}><div className="h-4 bg-secondary rounded animate-pulse" /></td></tr>
                                         ))
-                                    ) : items.length > 0 ? (
-                                        items.map(item => (
+                                    ) : filteredItems.length > 0 ? (
+                                        filteredItems.map(item => {
+                                            const parts = incomeCategories(item)
+                                            return (
                                             <tr key={item.id}>
                                                 <td>
                                                     <span className="font-medium">{item.datum}</span>
                                                     <span className="text-xs text-muted-foreground ml-2">{item.manad}</span>
                                                 </td>
-                                                <td className="text-muted-foreground">V.{item.vecka}</td>
-                                                <td><span className="font-bold" style={{ color: '#2C7A4B' }}>+{(item.total ?? 0).toLocaleString('sv-SE')} kr</span></td>
-                                                <td className="text-xs text-muted-foreground">
-                                                    {item.rapporterat_av
-                                                        || [item.gavor ? `${t('page.income.gifts')} ${item.gavor}` : null, item.ungdomar ? `${t('page.income.youth')} ${item.ungdomar}` : null, item.annat ? `${t('page.income.other')} ${item.annat}` : null].filter(Boolean).join(' · ')
-                                                        || '—'}
+                                                <td><span className="font-bold" style={{ color: '#2C7A4B' }}>+{(categoryFilter === 'all' ? (item.total ?? 0) : (Number(item[categoryFilter]) || 0)).toLocaleString('sv-SE')} kr</span></td>
+                                                <td>
+                                                    {parts.length === 0 ? (
+                                                        <span className="text-xs text-muted-foreground">—</span>
+                                                    ) : (
+                                                        <div className="flex flex-col gap-0.5">
+                                                            {parts.map(part => (
+                                                                <div key={part.key} className="text-sm">
+                                                                    <span className="font-medium">{part.label}</span>
+                                                                    <span className="text-muted-foreground">
+                                                                        {' '}{part.amount.toLocaleString('sv-SE')} kr
+                                                                    </span>
+                                                                </div>
+                                                            ))}
+                                                            {item.rapporterat_av && (
+                                                                <div className="text-xs text-muted-foreground">{item.rapporterat_av}</div>
+                                                            )}
+                                                        </div>
+                                                    )}
                                                 </td>
                                                 {canEditIncome && (
                                                     <td>
@@ -204,16 +248,17 @@ export default function IntakterPage() {
                                                     </td>
                                                 )}
                                             </tr>
-                                        ))
+                                            )
+                                        })
                                     ) : (
-                                        <tr><td colSpan={canEditIncome ? 5 : 4} className="text-center py-12 text-muted-foreground">{t('page.income.empty')}</td></tr>
+                                        <tr><td colSpan={canEditIncome ? 4 : 3} className="text-center py-12 text-muted-foreground">{t('page.income.empty')}</td></tr>
                                     )}
                                 </tbody>
                             </table>
                         </div>
-                        {items.length > 0 && (
+                        {filteredItems.length > 0 && (
                             <div className="px-5 py-3 border-t border-border bg-secondary/30 flex justify-between items-center">
-                                <span className="text-xs text-muted-foreground">{items.length} {language === 'sv' ? 'poster' : 'entries'}</span>
+                                <span className="text-xs text-muted-foreground">{filteredItems.length} {language === 'sv' ? 'poster' : 'entries'}</span>
                                 <span className="text-sm font-bold" style={{ color: '#2C7A4B' }}>
                                     {language === 'sv' ? 'Totalt:' : 'Total:'} {grandTotal.toLocaleString('sv-SE')} kr
                                 </span>
@@ -314,7 +359,6 @@ function IncomeForm({ supabase, t, activeOrgId, initialData, onClose, onSuccess 
     const [error, setError] = useState<string | null>(null)
     const [data, setData] = useState({
         manad: initialData?.manad ?? months[new Date().getMonth()],
-        vecka: initialData?.vecka ?? getISOWeek(new Date()),
         gavor: amountOrEmpty(initialData?.gavor),
         ungdomar: amountOrEmpty(initialData?.ungdomar),
         annat: amountOrEmpty(initialData?.annat),
@@ -340,7 +384,7 @@ function IncomeForm({ supabase, t, activeOrgId, initialData, onClose, onSuccess 
         setLoading(true)
         const payload = {
             manad: data.manad,
-            vecka: Number(data.vecka) || 1,
+            vecka: initialData?.vecka ?? 1,
             gavor,
             ungdomar,
             annat,
@@ -388,8 +432,8 @@ function IncomeForm({ supabase, t, activeOrgId, initialData, onClose, onSuccess 
                             </select>
                         </div>
                         <div className="space-y-1.5">
-                            <label className="text-sm font-semibold">{t('page.income.week')}</label>
-                            <input type="number" min={1} max={53} className="input-premium" value={data.vecka} onChange={(e) => set('vecka', Number(e.target.value) || '')} />
+                            <label className="text-sm font-semibold">{t('page.income.date')}</label>
+                            <input type="date" className="input-premium" value={data.datum} onChange={(e) => set('datum', e.target.value)} />
                         </div>
                         {[
                             [t('page.income.gifts'), 'gavor'],
@@ -399,22 +443,18 @@ function IncomeForm({ supabase, t, activeOrgId, initialData, onClose, onSuccess 
                             <div key={key} className="space-y-1.5">
                                 <label className="text-sm font-semibold">{label} (kr)</label>
                                 <input
-                                    type="number"
-                                    min={0}
+                                    type="text"
+                                    inputMode="numeric"
                                     className="input-premium"
                                     value={(data as any)[key]}
                                     placeholder=""
-                                    onChange={(e) => set(key, e.target.value)}
+                                    onChange={(e) => set(key, e.target.value.replace(/[^\d]/g, ''))}
                                 />
                             </div>
                         ))}
                         <div className="space-y-1.5 col-span-2">
                             <label className="text-sm font-semibold">{t('page.income.reported_by')}</label>
                             <input className="input-premium" value={data.rapporterat_av} onChange={(e) => set('rapporterat_av', e.target.value)} />
-                        </div>
-                        <div className="space-y-1.5 col-span-2">
-                            <label className="text-sm font-semibold">{t('page.income.date')}</label>
-                            <input type="date" className="input-premium" value={data.datum} onChange={(e) => set('datum', e.target.value)} />
                         </div>
                     </div>
                     <div className="flex gap-3 p-6 pt-0">
