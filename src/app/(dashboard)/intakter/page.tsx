@@ -9,8 +9,10 @@ import { useActiveOrg } from "@/hooks/useActiveOrg"
 import { ReadOnlyBanner } from "@/components/read-only-banner"
 import { logAuditAction } from "@/app/actions/audit"
 import { deleteIncomeAndLinkedPayment } from "@/lib/membership-income"
+import { currentFinanceYear, financeYearOptions, yearDateBounds, type YearFilter } from "@/lib/finance-year"
 
 const months = ["Januari","Februari","Mars","April","Maj","Juni","Juli","Augusti","September","Oktober","November","December"]
+const yearOptions = financeYearOptions()
 
 function amountOrEmpty(n: number | null | undefined) {
     return n ? String(n) : ""
@@ -30,6 +32,7 @@ export default function IntakterPage() {
     const canEditIncome = canEdit('income')
     const [items, setItems] = useState<any[]>([])
     const [loading, setLoading] = useState(true)
+    const [selectedYear, setSelectedYear] = useState<YearFilter>(currentFinanceYear())
     const [selectedMonth, setSelectedMonth] = useState("Alla")
     const [categoryFilter, setCategoryFilter] = useState<"all" | "medlems_avgift" | "gavor" | "ungdomar" | "annat">("all")
     const [showForm, setShowForm] = useState(false)
@@ -42,13 +45,17 @@ export default function IntakterPage() {
         if (!supabase || !activeOrgId) return
         setLoading(true)
         let query = supabase.from('intakter').select('*').eq('organisation_id', activeOrgId).order('datum', { ascending: false })
+        if (selectedYear !== "all") {
+            const { from, to } = yearDateBounds(selectedYear)
+            query = query.gte('datum', from).lte('datum', to)
+        }
         if (selectedMonth !== "Alla") query = query.eq('manad', selectedMonth)
         const { data } = await query
         setItems(data ?? [])
         setLoading(false)
     }
 
-    useEffect(() => { fetchItems() }, [selectedMonth, supabase, activeOrgId])
+    useEffect(() => { fetchItems() }, [selectedYear, selectedMonth, supabase, activeOrgId])
 
     const monthlySummary = items.reduce((acc: any, item: any) => {
         const m = item.manad
@@ -176,6 +183,14 @@ export default function IntakterPage() {
                                     <option value="gavor">{t('page.income.gifts')}</option>
                                     <option value="ungdomar">{t('page.income.youth')}</option>
                                     <option value="annat">{t('page.income.other')}</option>
+                                </select>
+                                <select
+                                    className="input-premium w-auto text-sm py-1.5"
+                                    value={selectedYear === "all" ? "all" : String(selectedYear)}
+                                    onChange={(e) => setSelectedYear(e.target.value === "all" ? "all" : Number(e.target.value))}
+                                >
+                                    <option value="all">{language === 'sv' ? 'Alla år' : 'All years'}</option>
+                                    {yearOptions.map(y => <option key={y} value={y}>{y}</option>)}
                                 </select>
                                 <select className="input-premium w-auto text-sm py-1.5" value={selectedMonth} onChange={(e) => setSelectedMonth(e.target.value)}>
                                     <option value="Alla">{t('page.income.all_months')}</option>
