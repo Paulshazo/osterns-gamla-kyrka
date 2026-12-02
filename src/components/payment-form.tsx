@@ -322,6 +322,7 @@ export function PaymentForm({ onClose, onSuccess, initialData, selectedFamilyId 
                     validUntil,
                     reference: formData.betalnings_referens || null,
                     betalningId: newPaymentId,
+                    familyId: selectedFamilyData.id,
                 })
                 setReceiptStatus(result.success ? 'sent' : 'error')
             }
@@ -337,6 +338,7 @@ export function PaymentForm({ onClose, onSuccess, initialData, selectedFamilyId 
                     validFrom,
                     validUntil,
                     betalningId: newPaymentId,
+                    familyId: selectedFamilyData.id,
                 })
                 setSmsStatus(smsResult.success ? 'sent' : 'error')
                 if (!smsResult.success) setSmsError(smsResult.error ?? null)
@@ -423,14 +425,16 @@ export function PaymentForm({ onClose, onSuccess, initialData, selectedFamilyId 
                             <div className="space-y-1.5">
                                 <label className="text-sm font-semibold">{t('form.payment.paid_amount')}</label>
                                 <input
-                                    type="number"
-                                    min={1}
+                                    type="text"
+                                    inputMode="numeric"
+                                    pattern="[0-9]*"
                                     className="input-premium"
                                     required
                                     value={formData.summan}
                                     placeholder=""
+                                    onWheel={e => (e.currentTarget as HTMLInputElement).blur()}
                                     onChange={(e) => {
-                                        const amountText = e.target.value
+                                        const amountText = e.target.value.replace(/[^\d]/g, "")
                                         setFormData(prev => ({ ...prev, ...applyPeriod(amountText, prev.total_manads_avgift) }))
                                     }}
                                 />

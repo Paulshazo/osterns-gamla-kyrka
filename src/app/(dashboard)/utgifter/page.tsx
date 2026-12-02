@@ -44,6 +44,7 @@ export default function UtgifterPage() {
     const [items, setItems] = useState<any[]>([])
     const [loading, setLoading] = useState(true)
     const [selectedMonth, setSelectedMonth] = useState("Alla")
+    const [categoryFilter, setCategoryFilter] = useState<"all" | "hyra" | "frukost" | "rakning" | "annat">("all")
     const [showForm, setShowForm] = useState(false)
     const [editing, setEditing] = useState<any | null>(null)
     const [deleting, setDeleting] = useState<any | null>(null)
@@ -73,7 +74,15 @@ export default function UtgifterPage() {
         return acc
     }, {})
 
-    const grandTotal = items.reduce((s, i) => s + (i.total ?? 0), 0)
+    const filteredItems = items.filter(item => {
+        if (categoryFilter === 'all') return true
+        return Number(item[categoryFilter]) > 0
+    })
+
+    const grandTotal = filteredItems.reduce((s, i) => {
+        if (categoryFilter === 'all') return s + (i.total ?? 0)
+        return s + (Number(i[categoryFilter]) || 0)
+    }, 0)
 
     const handleExcelExport = async () => {
         if (!canExport) return
@@ -90,7 +99,7 @@ export default function UtgifterPage() {
                 language === 'sv' ? 'Annat' : 'Other',
                 'Total kr',
             ]
-            const rows = items.map(i => [
+            const rows = filteredItems.map(i => [
                 i.datum,
                 i.manad,
                 i.vecka,
@@ -116,7 +125,7 @@ export default function UtgifterPage() {
                 language === 'sv' ? 'Vad som betalats' : 'Paid for',
                 'Total kr',
             ]
-            const rows = items.map(i => [
+            const rows = filteredItems.map(i => [
                 i.datum,
                 i.manad,
                 `V.${i.vecka}`,
@@ -188,15 +197,24 @@ export default function UtgifterPage() {
             <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
                 <div className="lg:col-span-2">
                     <div className="bg-card border border-border rounded-[14px] overflow-hidden shadow-sm">
-                        <div className="flex items-center justify-between px-5 py-4 border-b border-border">
+                        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 px-5 py-4 border-b border-border">
                             <div className="flex items-center gap-2 font-semibold text-sm">
                                 <TrendingDown size={16} style={{ color: '#C0392B' }} />
-                                {t('page.expenses.weekly')}
+                                {t('page.expenses.summary')}
                             </div>
-                            <select className="input-premium w-auto text-sm py-1.5" value={selectedMonth} onChange={(e) => setSelectedMonth(e.target.value)}>
-                                <option value="Alla">{t('page.expenses.all_months')}</option>
-                                {months.map(m => <option key={m} value={m}>{m}</option>)}
-                            </select>
+                            <div className="flex flex-wrap gap-2">
+                                <select className="input-premium w-auto text-sm py-1.5" value={categoryFilter} onChange={(e) => setCategoryFilter(e.target.value as typeof categoryFilter)}>
+                                    <option value="all">{language === 'sv' ? 'Alla kategorier' : 'All categories'}</option>
+                                    <option value="hyra">{t('page.expenses.rent')}</option>
+                                    <option value="frukost">{t('page.expenses.breakfast')}</option>
+                                    <option value="rakning">{t('page.expenses.bills')}</option>
+                                    <option value="annat">{t('page.expenses.other')}</option>
+                                </select>
+                                <select className="input-premium w-auto text-sm py-1.5" value={selectedMonth} onChange={(e) => setSelectedMonth(e.target.value)}>
+                                    <option value="Alla">{t('page.expenses.all_months')}</option>
+                                    {months.map(m => <option key={m} value={m}>{m}</option>)}
+                                </select>
+                            </div>
                         </div>
                         <div className="overflow-x-auto table-scroll-wrapper">
                             <table className="premium-table">
@@ -214,8 +232,8 @@ export default function UtgifterPage() {
                                         Array.from({ length: 3 }).map((_, i) => (
                                             <tr key={i}><td colSpan={canEditExpenses ? 5 : 4}><div className="h-4 bg-secondary rounded animate-pulse" /></td></tr>
                                         ))
-                                    ) : items.length > 0 ? (
-                                        items.map(item => {
+                                    ) : filteredItems.length > 0 ? (
+                                        filteredItems.map(item => {
                                             const parts = expenseCategories(item, t)
                                             return (
                                             <tr key={item.id}>
@@ -224,7 +242,7 @@ export default function UtgifterPage() {
                                                     <span className="text-xs text-muted-foreground ml-2">{item.manad}</span>
                                                 </td>
                                                 <td className="text-muted-foreground">V.{item.vecka}</td>
-                                                <td><span className="font-bold" style={{ color: '#C0392B' }}>-{(item.total ?? 0).toLocaleString('sv-SE')} kr</span></td>
+                                                <td><span className="font-bold" style={{ color: '#C0392B' }}>-{(categoryFilter === 'all' ? (item.total ?? 0) : (Number(item[categoryFilter]) || 0)).toLocaleString('sv-SE')} kr</span></td>
                                                 <td>
                                                     {parts.length === 0 ? (
                                                         <span className="text-xs text-muted-foreground">—</span>
@@ -273,9 +291,9 @@ export default function UtgifterPage() {
                                 </tbody>
                             </table>
                         </div>
-                        {items.length > 0 && (
+                        {filteredItems.length > 0 && (
                             <div className="px-5 py-3 border-t border-border bg-secondary/30 flex justify-between items-center">
-                                <span className="text-xs text-muted-foreground">{items.length} {language === 'sv' ? 'poster' : 'entries'}</span>
+                                <span className="text-xs text-muted-foreground">{filteredItems.length} {language === 'sv' ? 'poster' : 'entries'}</span>
                                 <span className="text-sm font-bold" style={{ color: '#C0392B' }}>
                                     {language === 'sv' ? 'Totalt:' : 'Total:'} {grandTotal.toLocaleString('sv-SE')} kr
                                 </span>

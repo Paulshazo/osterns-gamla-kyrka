@@ -386,6 +386,20 @@
   overflow-y: auto;
 }
 
+/* Hide number-input spinners so the payment amount does not scroll */
+input[type="number"].input-premium,
+.input-premium[type="number"] {
+  -moz-appearance: textfield;
+  appearance: textfield;
+}
+input[type="number"].input-premium::-webkit-outer-spin-button,
+input[type="number"].input-premium::-webkit-inner-spin-button,
+.input-premium[type="number"]::-webkit-outer-spin-button,
+.input-premium[type="number"]::-webkit-inner-spin-button {
+  -webkit-appearance: none;
+  margin: 0;
+}
+
 /* Search bar */
 .search-bar {
   position: relative;
