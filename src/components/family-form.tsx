@@ -41,6 +41,7 @@ export function FamilyForm({ onClose, onSuccess, initialData }: FamilyFormProps)
         mobil_nummer:         initialData?.mobil_nummer         || "",
         mail:                 initialData?.mail                 || "",
         adress:               initialData?.adress               || "",
+        organisationsnummer:  initialData?.organisationsnummer || "",
         ort:                  initialData?.ort                  || "",
         post_kod:             initialData?.post_kod             || "",
         land:                 initialData?.land                 || "Sverige",
@@ -299,6 +300,20 @@ export function FamilyForm({ onClose, onSuccess, initialData }: FamilyFormProps)
                                     <label className="text-sm font-semibold">{t('form.family.family_name')}</label>
                                     <input className={inputCls('familje_namn')} value={familyData.familje_namn}
                                         onChange={e => set('familje_namn', e.target.value)} required />
+                                </div>
+                                <div className="space-y-1.5">
+                                    <label className="text-sm font-semibold" htmlFor="organisationsnummer">{t('form.family.org_number')}</label>
+                                    <input
+                                        id="organisationsnummer"
+                                        className="input-premium"
+                                        value={familyData.organisationsnummer}
+                                        onChange={e => set('organisationsnummer', e.target.value)}
+                                        maxLength={20}
+                                        autoComplete="off"
+                                        spellCheck={false}
+                                        placeholder="xxxxxx-xxxx"
+                                    />
+                                    <p className="text-xs text-muted-foreground">{t('form.family.org_number_hint')}</p>
                                 </div>
                                 <div className="grid grid-cols-2 gap-3">
                                     <div className="space-y-1.5">

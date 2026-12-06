@@ -27,6 +27,7 @@ import {
     isValidSmsSender,
     normalizeSwedishMobile,
 } from "@/lib/sms"
+import { buildReceiptHtml, buildReceiptText, cleanOrganisationNumber } from "@/lib/receipt-document"
 
 // --------------------------------------------------------
 // Get Resend config from app_settings (per organisation)
@@ -163,103 +164,6 @@ async function logEvent(action: string, resource: string, resourceId: string, de
 }
 
 // --------------------------------------------------------
-// Generate HTML for payment receipt
-// --------------------------------------------------------
-function buildReceiptHTML(params: {
-    familyName: string
-    makeNamn: string
-    hustru_namn: string | null
-    amount: number
-    paidVia: string
-    validUntil: string
-    reference: string | null
-    date: string
-    orgName: string
-}): string {
-    return `
-<!DOCTYPE html>
-<html lang="sv">
-<head>
-<meta charset="UTF-8">
-<style>
-  body { font-family: 'Helvetica Neue', Arial, sans-serif; background: #F7F3EC; margin: 0; padding: 40px 20px; }
-  .container { max-width: 560px; margin: 0 auto; background: #FEFCF8; border-radius: 16px; overflow: hidden; box-shadow: 0 4px 24px rgba(0,0,0,0.08); }
-  .header { background: linear-gradient(135deg, #1A1A1A 0%, #2D2D2D 100%); padding: 32px 36px; }
-  .header h1 { color: #C9A84C; font-size: 22px; margin: 0 0 4px; letter-spacing: -0.5px; }
-  .header p { color: #A09080; font-size: 13px; margin: 0; }
-  .gold-bar { height: 4px; background: linear-gradient(90deg, #C9A84C 0%, #8B6914 100%); }
-  .body { padding: 32px 36px; }
-  .section-title { font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.08em; color: #A09080; margin-bottom: 12px; }
-  .row { display: flex; justify-content: space-between; padding: 10px 0; border-bottom: 1px solid #EDE8DF; }
-  .row:last-child { border-bottom: none; }
-  .row .label { color: #6B6355; font-size: 13px; }
-  .row .value { color: #1A1A1A; font-size: 13px; font-weight: 600; text-align: right; }
-  .amount-box { background: linear-gradient(135deg, #1A1A1A 0%, #2D2D2D 100%); border-radius: 12px; padding: 20px 24px; margin: 24px 0; }
-  .amount-box .amount-label { color: #A09080; font-size: 12px; margin-bottom: 4px; }
-  .amount-box .amount { color: #C9A84C; font-size: 32px; font-weight: 800; letter-spacing: -1px; }
-  .amount-box .amount span { font-size: 16px; }
-  .footer { background: #F7F3EC; padding: 20px 36px; text-align: center; }
-  .footer p { color: #A09080; font-size: 11px; margin: 0; }
-  .badge { display: inline-block; background: #D4EDDA; color: #1E6B3A; padding: 4px 12px; border-radius: 99px; font-size: 11px; font-weight: 700; margin-top: 8px; }
-</style>
-</head>
-<body>
-<div class="container">
-  <div class="header">
-    <h1>${params.orgName}</h1>
-    <p>Betalningskvitto — ${params.date}</p>
-  </div>
-  <div class="gold-bar"></div>
-  <div class="body">
-    <div class="section-title">Familj</div>
-    <div class="row">
-      <span class="label">Familjenamn</span>
-      <span class="value">${params.familyName}</span>
-    </div>
-    <div class="row">
-      <span class="label">Make</span>
-      <span class="value">${params.makeNamn}</span>
-    </div>
-    ${params.hustru_namn ? `
-    <div class="row">
-      <span class="label">Hustru</span>
-      <span class="value">${params.hustru_namn}</span>
-    </div>` : ''}
-
-    <div class="amount-box">
-      <div class="amount-label">Betalt belopp</div>
-      <div class="amount">${params.amount.toLocaleString('sv-SE')} <span>kr</span></div>
-    </div>
-
-    <div class="section-title">Betalningsinfo</div>
-    <div class="row">
-      <span class="label">Betalt via</span>
-      <span class="value">${params.paidVia}</span>
-    </div>
-    <div class="row">
-      <span class="label">Giltig till</span>
-      <span class="value">${params.validUntil}</span>
-    </div>
-    ${params.reference ? `
-    <div class="row">
-      <span class="label">Referens</span>
-      <span class="value">${params.reference}</span>
-    </div>` : ''}
-
-    <div style="text-align:center; margin-top: 24px;">
-      <span class="badge">✓ Betalning bekräftad</span>
-    </div>
-  </div>
-  <div class="footer">
-    <p>${params.orgName} &bull; Tack för din betalning!</p>
-    <p style="margin-top:4px;">Detta är ett automatiskt genererat kvitto.</p>
-  </div>
-</div>
-</body>
-</html>`
-}
-
-// --------------------------------------------------------
 // Send payment receipt
 // --------------------------------------------------------
 export async function sendPaymentReceiptAction(params: {
@@ -268,6 +172,7 @@ export async function sendPaymentReceiptAction(params: {
     familyName: string
     makeNamn: string
     hustru_namn: string | null
+    organisationNumber?: string | null
     amount: number
     paidVia: string
     validUntil: string
@@ -282,25 +187,20 @@ export async function sendPaymentReceiptAction(params: {
 
         const date = new Date().toLocaleDateString('sv-SE')
         const subject = `Betalningskvitto — ${params.familyName} ${date}`
-        const html = buildReceiptHTML({
-            ...params,
-            date,
+        const receipt = {
             orgName,
-        })
-        const text = [
-            `${orgName} — Betalningskvitto ${date}`,
-            '',
-            `Familj: ${params.familyName}`,
-            `Make: ${params.makeNamn}`,
-            params.hustru_namn ? `Hustru: ${params.hustru_namn}` : '',
-            `Betalt belopp: ${params.amount.toLocaleString('sv-SE')} kr`,
-            `Betalt via: ${params.paidVia}`,
-            `Giltig till: ${params.validUntil}`,
-            params.reference ? `Referens: ${params.reference}` : '',
-            '',
-            'Tack för din betalning.',
-            'Detta är ett automatiskt genererat kvitto.',
-        ].filter(Boolean).join('\n')
+            date,
+            familyName: params.familyName,
+            organisationNumber: params.organisationNumber,
+            makeNamn: params.makeNamn,
+            hustruNamn: params.hustru_namn,
+            amount: params.amount,
+            paidVia: params.paidVia,
+            validUntil: params.validUntil,
+            reference: params.reference,
+        }
+        const html = buildReceiptHtml(receipt)
+        const text = buildReceiptText(receipt)
 
         const result = await sendResendEmail(cfg, {
             to: params.recipientEmail,
@@ -346,6 +246,7 @@ type ReminderFamily = {
     familje_namn: string | null
     make_namn: string | null
     hustru_namn: string | null
+    organisationsnummer?: string | null
     mail: string | null
     mobil_nummer?: string | null
     make_manads_avgift?: number | null
@@ -367,6 +268,13 @@ async function loadFamilyForReminder(
     familyId: string,
 ) {
     const full = `
+        familje_namn, make_namn, hustru_namn, organisationsnummer, mail, mobil_nummer,
+        make_manads_avgift, hustru_manads_avgift, registreringsdatum,
+        manuell_obetald, manuell_betalat_till,
+        barn(namn, manads_avgift),
+        betalningar(total_manads_avgift, betalat_till_datum, created_at)
+    `
+    const fullWithoutOrg = `
         familje_namn, make_namn, hustru_namn, mail, mobil_nummer,
         make_manads_avgift, hustru_manads_avgift, registreringsdatum,
         manuell_obetald, manuell_betalat_till,
@@ -374,20 +282,37 @@ async function loadFamilyForReminder(
         betalningar(total_manads_avgift, betalat_till_datum, created_at)
     `
     const base = `
+        familje_namn, make_namn, hustru_namn, organisationsnummer, mail, mobil_nummer,
+        make_manads_avgift, hustru_manads_avgift,
+        barn(namn, manads_avgift),
+        betalningar(total_manads_avgift, betalat_till_datum, created_at)
+    `
+    const baseWithoutOrg = `
         familje_namn, make_namn, hustru_namn, mail, mobil_nummer,
         make_manads_avgift, hustru_manads_avgift,
         barn(namn, manads_avgift),
         betalningar(total_manads_avgift, betalat_till_datum, created_at)
     `
-    let query = supabase.from('familjer').select(full).eq('id', familyId)
-    if (orgId) query = query.eq('organisation_id', orgId)
-    let { data, error } = await query.maybeSingle()
+    const load = async (columns: string) => {
+        let query = supabase.from('familjer').select(columns).eq('id', familyId)
+        if (orgId) query = query.eq('organisation_id', orgId)
+        return query.maybeSingle()
+    }
+    let { data, error } = await load(full)
+    if (error && /organisationsnummer/i.test(error.message)) {
+        const retry = await load(fullWithoutOrg)
+        data = retry.data as typeof data
+        error = retry.error
+    }
     if (error && /registreringsdatum|manuell_obetald|manuell_betalat_till|schema cache|column/i.test(error.message)) {
-        let retry = supabase.from('familjer').select(base).eq('id', familyId)
-        if (orgId) retry = retry.eq('organisation_id', orgId)
-        const second = await retry.maybeSingle()
+        const second = await load(/organisationsnummer/i.test(error.message) ? baseWithoutOrg : base)
         data = second.data as typeof data
         error = second.error
+        if (error && /organisationsnummer/i.test(error.message)) {
+            const third = await load(baseWithoutOrg)
+            data = third.data as typeof data
+            error = third.error
+        }
     }
     if (error) throw error
     return data as ReminderFamily | null
@@ -527,10 +452,12 @@ async function sendReminderEmail(input: {
             amount: due.amount,
             message: "medlemsavgift",
         })
+        const organisationNumber = cleanOrganisationNumber(family.organisationsnummer)
         const safe = {
             orgName: escapeHtml(cfg.orgName),
             greetingName: escapeHtml(greetingName),
             familyName: escapeHtml(familyName),
+            organisationNumber: organisationNumber ? escapeHtml(organisationNumber) : "",
             monthLabel: escapeHtml(monthLabel),
             amountLabel: escapeHtml(amountLabel),
             monthlyLabel: escapeHtml(monthlyLabel),
@@ -544,24 +471,25 @@ async function sendReminderEmail(input: {
 <!DOCTYPE html>
 <html lang="sv">
 <head><meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
 <style>
-  body { font-family: Arial, sans-serif; background: #F7F3EC; padding: 40px 20px; margin: 0; }
-  .container { max-width: 520px; margin: 0 auto; background: #FEFCF8; border-radius: 16px; overflow: hidden; box-shadow: 0 4px 24px rgba(0,0,0,0.08); }
-  .header { background: linear-gradient(135deg, #1A1A1A 0%, #2D2D2D 100%); padding: 28px 32px; }
-  .header h1 { color: #C9A84C; font-size: 20px; margin: 0; }
-  .header p { color: #A09080; font-size: 13px; margin: 4px 0 0; }
-  .body { padding: 28px 32px; }
+  body { font-family: Arial, sans-serif; background: #F7F3EC; padding: 16px 12px; margin: 0; }
+  .container { width: 100%; max-width: 520px; margin: 0 auto; background: #FEFCF8; border-radius: 16px; overflow: hidden; box-shadow: 0 4px 24px rgba(0,0,0,0.08); }
+  .header { background: #1A1A1A; padding: 24px 20px; }
+  .header h1 { color: #C9A84C; font-size: 20px; line-height: 1.3; margin: 0; overflow-wrap: anywhere; }
+  .header p { color: #A09080; font-size: 14px; margin: 4px 0 0; overflow-wrap: anywhere; }
+  .body { padding: 24px 20px; }
   .alert { background: #FFF8EE; border: 1px solid #FCD34D; border-radius: 10px; padding: 16px; margin-bottom: 20px; }
-  .alert p { color: #78350F; font-size: 13px; margin: 0; }
-  .row { display: flex; justify-content: space-between; gap: 16px; padding: 8px 0; border-bottom: 1px solid #EDE8DF; font-size: 13px; }
-  .row .label { color: #6B6355; }
-  .row .value { font-weight: 600; color: #1A1A1A; text-align: right; }
+  .alert p { color: #78350F; font-size: 15px; line-height: 1.45; margin: 0; overflow-wrap: anywhere; }
+  .row { padding: 10px 0; border-bottom: 1px solid #EDE8DF; font-size: 15px; }
+  .row .label { display: block; color: #6B6355; font-size: 13px; }
+  .row .value { display: block; font-weight: 600; color: #1A1A1A; margin-top: 2px; overflow-wrap: anywhere; }
   .swish { background: #1A1A1A; border-radius: 12px; padding: 16px 18px; margin: 20px 0; }
-  .swish .label { color: #FFFFFF; font-size: 12px; margin-bottom: 4px; }
-  .swish .number { color: #FFFFFF; font-size: 22px; font-weight: 800; letter-spacing: 0.04em; }
+  .swish .label { color: #FFFFFF; font-size: 13px; margin-bottom: 4px; }
+  .swish .number { color: #FFFFFF; font-size: 22px; font-weight: 800; letter-spacing: 0.04em; overflow-wrap: anywhere; }
   .swish .number a { color: #FFFFFF; text-decoration: underline; }
-  .note { background: #F7F3EC; border-radius: 10px; padding: 12px 14px; color: #6B6355; font-size: 13px; margin-top: 16px; }
-  .footer { background: #F7F3EC; padding: 16px 32px; text-align: center; font-size: 11px; color: #A09080; }
+  .note { background: #F7F3EC; border-radius: 10px; padding: 12px 14px; color: #6B6355; font-size: 14px; line-height: 1.45; margin-top: 16px; }
+  .footer { background: #F7F3EC; padding: 16px 20px; text-align: center; font-size: 12px; color: #A09080; }
 </style>
 </head>
 <body>
@@ -577,6 +505,7 @@ async function sendReminderEmail(input: {
     <div class="alert">
       <p>Medlemsavgiften för familjen <strong>${safe.familyName}</strong> ska betalas. Beloppet gäller från <strong>${safe.monthLabel}</strong>.</p>
     </div>
+    ${safe.organisationNumber ? `<div class="row"><span class="label">Organisationsnummer</span><span class="value">${safe.organisationNumber}</span></div>` : ""}
     <div class="row">
       <span class="label">Att betala</span>
       <span class="value">${safe.amountLabel}</span>
@@ -618,6 +547,7 @@ async function sendReminderEmail(input: {
             `Hej ${greetingName},`,
             '',
             `Medlemsavgiften för familjen ${familyName} ska betalas.`,
+            ...(organisationNumber ? [`Organisationsnummer: ${organisationNumber}`] : []),
             `Att betala: ${amountLabel}`,
             `Månadsavgift: ${monthlyLabel}`,
             `Gäller från: ${monthLabel}`,

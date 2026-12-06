@@ -2,7 +2,7 @@
 
 import { useState, useEffect, useMemo } from "react"
 import { createClient } from "@/utils/supabase/client"
-import { X, Mail, CheckCircle2, MessageSquare } from "lucide-react"
+import { X, Mail, CheckCircle2, MessageSquare, FileText } from "lucide-react"
 import { useLanguage } from "@/components/language-provider"
 import { sendPaymentReceiptAction, sendPaymentReceiptSmsAction } from "@/app/actions/email"
 import { logAuditAction } from "@/app/actions/audit"
@@ -19,6 +19,8 @@ import {
 } from "@/lib/payment-period"
 import { syncPaymentToIncome } from "@/lib/membership-income"
 import { normalizeSwedishMobile } from "@/lib/sms"
+import { PaymentReceipt } from "@/components/payment-receipt"
+import type { ReceiptDetails } from "@/lib/receipt-document"
 
 interface PaymentFormProps {
     onClose: () => void
@@ -32,7 +34,7 @@ export function PaymentForm({ onClose, onSuccess, initialData, selectedFamilyId 
         try { return createClient() } catch { return null }
     }, [])
     const { t, language } = useLanguage()
-    const { activeOrgId, canEdit } = useActiveOrg()
+    const { activeOrgId, activeOrgName, canEdit } = useActiveOrg()
     const [loading, setLoading] = useState(false)
     const [error, setError] = useState<string | null>(null)
     const [families, setFamilies] = useState<any[]>([])
@@ -46,6 +48,7 @@ export function PaymentForm({ onClose, onSuccess, initialData, selectedFamilyId 
     const [receiptMobile, setReceiptMobile] = useState("")
     const [smsStatus, setSmsStatus] = useState<'idle' | 'sending' | 'sent' | 'error'>('idle')
     const [smsError, setSmsError] = useState<string | null>(null)
+    const [showReceipt, setShowReceipt] = useState(false)
 
     const [formData, setFormData] = useState({
         id:                   initialData?.id ?? undefined,
@@ -66,11 +69,22 @@ export function PaymentForm({ onClose, onSuccess, initialData, selectedFamilyId 
     useEffect(() => {
         if (!supabase || !activeOrgId) return
         const fetchFamilies = async () => {
-            const { data } = await supabase
+            const columns = 'id, familje_namn, make_namn, hustru_namn, mail, mobil_nummer, organisationsnummer'
+            const fallback = 'id, familje_namn, make_namn, hustru_namn, mail, mobil_nummer'
+            const first = await supabase
                 .from('familjer')
-                .select('id, familje_namn, make_namn, hustru_namn, mail, mobil_nummer')
+                .select(columns)
                 .eq('organisation_id', activeOrgId)
                 .order('familje_namn')
+            let data = first.data
+            if (first.error && /organisationsnummer|schema cache|column/i.test(first.error.message)) {
+                const retry = await supabase
+                    .from('familjer')
+                    .select(fallback)
+                    .eq('organisation_id', activeOrgId)
+                    .order('familje_namn')
+                data = retry.data as typeof data
+            }
             if (data) setFamilies(data)
         }
         fetchFamilies()
@@ -317,6 +331,7 @@ export function PaymentForm({ onClose, onSuccess, initialData, selectedFamilyId 
                     familyName: selectedFamilyData.familje_namn,
                     makeNamn: selectedFamilyData.make_namn ?? '',
                     hustru_namn: selectedFamilyData.hustru_namn ?? null,
+                    organisationNumber: selectedFamilyData.organisationsnummer ?? null,
                     amount: paidAmount,
                     paidVia: formData.betalat_via,
                     validUntil,
@@ -351,6 +366,19 @@ export function PaymentForm({ onClose, onSuccess, initialData, selectedFamilyId 
             setLoading(false)
         }
     }
+
+    const receiptDetails: ReceiptDetails | null = selectedFamilyData ? {
+        orgName: activeOrgName || "Kyrkoregistret",
+        date: new Date().toLocaleDateString("sv-SE"),
+        familyName: selectedFamilyData.familje_namn ?? "",
+        organisationNumber: selectedFamilyData.organisationsnummer ?? null,
+        makeNamn: selectedFamilyData.make_namn ?? "",
+        hustruNamn: selectedFamilyData.hustru_namn ?? null,
+        amount: Number(formData.summan) || 0,
+        paidVia: formData.betalat_via,
+        validUntil: formData.betalat_till_datum,
+        reference: formData.betalnings_referens || null,
+    } : null
 
     return (
         <div className="modal-overlay">
@@ -544,6 +572,16 @@ export function PaymentForm({ onClose, onSuccess, initialData, selectedFamilyId 
 
                         {/* Email receipt section */}
                         <div className="rounded-[10px] border border-border p-4 space-y-3" style={{ background: '#F7F3EC' }}>
+                            <button
+                                type="button"
+                                disabled={!receiptDetails}
+                                onClick={() => setShowReceipt(true)}
+                                className="w-full rounded-[10px] text-sm font-semibold border border-border bg-white flex items-center justify-center gap-2 disabled:opacity-50"
+                                style={{ minHeight: 44 }}
+                            >
+                                <FileText size={15} style={{ color: '#C9A84C' }} />
+                                {t('form.payment.view_receipt')}
+                            </button>
                             <label className="flex items-center gap-2.5 cursor-pointer">
                                 <input
                                     type="checkbox"
@@ -648,6 +686,9 @@ export function PaymentForm({ onClose, onSuccess, initialData, selectedFamilyId 
                     </div>
                 </form>
             </div>
+            {showReceipt && receiptDetails && (
+                <PaymentReceipt details={receiptDetails} onClose={() => setShowReceipt(false)} />
+            )}
         </div>
     )
 }

@@ -35,6 +35,7 @@ interface Family {
     registreringsdatum?: string | null
     uttrad_datum?: string | null
     uttrad_orsak?: string | null
+    organisationsnummer?: string | null
     barn?: { namn?: string | null; avgift_orsak?: string | null; manads_avgift?: number | null }[]
 }
 
@@ -469,8 +470,9 @@ export default function RegisterPage() {
                                 <div className="text-xs font-bold uppercase tracking-wider text-muted-foreground mb-3">
                                     {language === 'sv' ? 'Kontaktuppgifter' : 'Contact'}
                                 </div>
-                                <div className="grid grid-cols-2 gap-3 text-sm">
+                                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-sm">
                                     {[
+                                        [language === 'sv' ? 'Organisationsnummer' : 'Organisation number', selectedFamily.organisationsnummer],
                                         [language === 'sv' ? 'Mobil' : 'Mobile', selectedFamily.mobil_nummer],
                                         ['E-post', selectedFamily.mail],
                                         [language === 'sv' ? 'Adress' : 'Address', selectedFamily.adress],
@@ -484,7 +486,7 @@ export default function RegisterPage() {
                                     ].map(([label, value]) => (
                                         <div key={label} className="bg-secondary rounded-[10px] p-3">
                                             <div className="text-xs text-muted-foreground mb-1">{label}</div>
-                                            <div className="font-medium">{value || '—'}</div>
+                                            <div className="font-medium break-words">{value || '—'}</div>
                                         </div>
                                     ))}
                                 </div>

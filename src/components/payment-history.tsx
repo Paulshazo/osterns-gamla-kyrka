@@ -4,8 +4,11 @@ import { useEffect, useMemo, useState } from "react"
 import { createClient } from "@/utils/supabase/client"
 import { format, parseISO } from "date-fns"
 import { sv, enUS } from "date-fns/locale"
-import { X, History, Mail, MessageSquare } from "lucide-react"
+import { X, History, Mail, MessageSquare, FileText } from "lucide-react"
 import { useLanguage } from "@/components/language-provider"
+import { useActiveOrg } from "@/hooks/useActiveOrg"
+import { PaymentReceipt } from "@/components/payment-receipt"
+import type { ReceiptDetails } from "@/lib/receipt-document"
 
 type PaymentRow = {
     id: string
@@ -38,16 +41,29 @@ export function PaymentHistory({
     const supabase = useMemo(() => {
         try { return createClient() } catch { return null }
     }, [])
-    const { language } = useLanguage()
+    const { language, t } = useLanguage()
+    const { activeOrgName } = useActiveOrg()
     const locale = language === "sv" ? sv : enUS
     const [payments, setPayments] = useState<PaymentRow[]>([])
     const [messages, setMessages] = useState<MessageRow[]>([])
     const [loading, setLoading] = useState(true)
+    const [organisationNumber, setOrganisationNumber] = useState<string | null>(null)
+    const [familyNames, setFamilyNames] = useState<{ make: string | null; wife: string | null }>({ make: null, wife: null })
+    const [openReceipt, setOpenReceipt] = useState<PaymentRow | null>(null)
 
     useEffect(() => {
         if (!supabase || !familyId) return
         const load = async () => {
             setLoading(true)
+            const familySelect = "familje_namn, make_namn, hustru_namn, organisationsnummer"
+            let familyResult = await supabase.from("familjer").select(familySelect).eq("id", familyId).maybeSingle()
+            if (familyResult.error && /organisationsnummer|schema cache|column/i.test(familyResult.error.message)) {
+                familyResult = await supabase.from("familjer").select("familje_namn, make_namn, hustru_namn").eq("id", familyId).maybeSingle()
+            }
+            const familyRow = familyResult.data as { make_namn?: string | null; hustru_namn?: string | null; organisationsnummer?: string | null } | null
+            setOrganisationNumber(familyRow?.organisationsnummer ?? null)
+            setFamilyNames({ make: familyRow?.make_namn ?? null, wife: familyRow?.hustru_namn ?? null })
+
             const { data: pay } = await supabase
                 .from("betalningar")
                 .select("id, summan, betalat_via, betalat_till_datum, betalat_fran_datum, betalnings_referens, created_at")
@@ -72,6 +88,21 @@ export function PaymentHistory({
         }
         load()
     }, [supabase, familyId])
+
+    const receiptFor = (payment: PaymentRow): ReceiptDetails => ({
+        orgName: activeOrgName || "Kyrkoregistret",
+        date: payment.created_at
+            ? format(parseISO(payment.created_at), "yyyy-MM-dd")
+            : new Date().toLocaleDateString("sv-SE"),
+        familyName,
+        organisationNumber,
+        makeNamn: familyNames.make,
+        hustruNamn: familyNames.wife,
+        amount: payment.summan ?? 0,
+        paidVia: payment.betalat_via ?? "",
+        validUntil: payment.betalat_till_datum ?? "",
+        reference: payment.betalnings_referens,
+    })
 
     const kindLabel = (kind: string, channel: string) => {
         if (kind === "receipt") return language === "sv" ? `Kvitto (${channel === "sms" ? "SMS" : "mejl"})` : `Receipt (${channel})`
@@ -110,7 +141,7 @@ export function PaymentHistory({
                             <div className="space-y-2">
                                 {payments.map(p => (
                                     <div key={p.id} className="rounded-[10px] border border-border p-3 text-sm" style={{ background: "#F7F3EC" }}>
-                                        <div className="flex justify-between gap-3">
+                                        <div className="flex flex-wrap justify-between gap-x-3 gap-y-1">
                                             <span className="font-semibold">{(p.summan ?? 0).toLocaleString("sv-SE")} kr</span>
                                             <span className="text-muted-foreground">
                                                 {p.created_at
@@ -118,13 +149,22 @@ export function PaymentHistory({
                                                     : "—"}
                                             </span>
                                         </div>
-                                        <div className="text-xs text-muted-foreground mt-1">
+                                        <div className="text-xs text-muted-foreground mt-1 break-words">
                                             {p.betalat_via ?? "—"}
                                             {p.betalat_fran_datum || p.betalat_till_datum
                                                 ? ` · ${p.betalat_fran_datum ?? "?"} → ${p.betalat_till_datum ?? "?"}`
                                                 : ""}
                                             {p.betalnings_referens ? ` · ${p.betalnings_referens}` : ""}
                                         </div>
+                                        <button
+                                            type="button"
+                                            onClick={() => setOpenReceipt(p)}
+                                            className="mt-3 w-full rounded-[10px] text-sm font-semibold border border-border bg-white flex items-center justify-center gap-2"
+                                            style={{ minHeight: 44 }}
+                                        >
+                                            <FileText size={15} style={{ color: "#C9A84C" }} />
+                                            {t("form.payment.view_receipt")}
+                                        </button>
                                     </div>
                                 ))}
                             </div>
@@ -162,6 +202,12 @@ export function PaymentHistory({
                     </section>
                 </div>
             </div>
+            {openReceipt && (
+                <PaymentReceipt
+                    details={receiptFor(openReceipt)}
+                    onClose={() => setOpenReceipt(null)}
+                />
+            )}
         </div>
     )
 }
