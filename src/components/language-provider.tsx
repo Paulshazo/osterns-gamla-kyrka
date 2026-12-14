@@ -159,6 +159,15 @@ const translations = {
         "page.income.month":           "Månad",
         "page.income.reported_by":     "Rapporterat av",
         "page.income.date":            "Datum",
+        "page.income.dashboard":       "Översikt",
+        "page.income.total":           "Totala intäkter",
+        "page.income.expected_annual": "Förväntad årsavgift",
+        "page.income.expected_annual_sub": "Medlemmar × månadsavgift × 12",
+        "page.income.actual_membership": "Verklig medlemsavgift",
+        "page.income.actual_membership_sub": "Registrerat i vald period",
+        "page.income.membership_gap":  "Differens",
+        "page.income.membership_gap_sub": "Förväntat minus verkligt",
+        "page.income.other_income":    "Övriga intäkter",
 
         // Statistics
         "page.stats.title":           "Statistik",
@@ -234,6 +243,8 @@ const translations = {
         "page.expenses.date":        "Datum",
         "page.expenses.comment":     "Beskrivning",
         "page.expenses.comment_placeholder": "T.ex. elräkning, städning eller vad utgiften gäller",
+        "page.expenses.dashboard":    "Översikt",
+        "page.expenses.total":        "Totala utgifter",
 
         // Family form
         "form.family.edit_title":         "Redigera familj",
@@ -585,6 +596,15 @@ const translations = {
         "page.income.month":           "Month",
         "page.income.reported_by":     "Reported by",
         "page.income.date":            "Date",
+        "page.income.dashboard":       "Overview",
+        "page.income.total":           "Total income",
+        "page.income.expected_annual": "Expected annual fee",
+        "page.income.expected_annual_sub": "Members × monthly fee × 12",
+        "page.income.actual_membership": "Actual membership fees",
+        "page.income.actual_membership_sub": "Recorded in selected period",
+        "page.income.membership_gap":  "Difference",
+        "page.income.membership_gap_sub": "Expected minus actual",
+        "page.income.other_income":    "Other income",
 
         // Statistics
         "page.stats.title":             "Statistics",
@@ -660,6 +680,8 @@ const translations = {
         "page.expenses.date":         "Date",
         "page.expenses.comment":      "Description",
         "page.expenses.comment_placeholder": "E.g. electricity, cleaning, or what the expense is for",
+        "page.expenses.dashboard":     "Overview",
+        "page.expenses.total":         "Total expenses",
 
         // Family form
         "form.family.edit_title":         "Edit family",

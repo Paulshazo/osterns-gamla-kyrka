@@ -2,7 +2,10 @@
 
 import { useEffect, useState, useMemo } from "react"
 import { createClient } from "@/utils/supabase/client"
-import { TrendingUp, Plus, RefreshCcw, FileSpreadsheet, FileText, X, Edit2, Trash2 } from "lucide-react"
+import {
+    TrendingUp, Plus, RefreshCcw, FileSpreadsheet, FileText, X, Edit2, Trash2,
+    Users, Gift, GraduationCap, CircleDollarSign, Scale,
+} from "lucide-react"
 import { useLanguage } from "@/components/language-provider"
 import { exportToExcel, exportToPDF } from "@/lib/export"
 import { useActiveOrg } from "@/hooks/useActiveOrg"
@@ -10,6 +13,7 @@ import { ReadOnlyBanner } from "@/components/read-only-banner"
 import { logAuditAction } from "@/app/actions/audit"
 import { deleteIncomeAndLinkedPayment } from "@/lib/membership-income"
 import { currentFinanceYear, financeYearOptions, yearDateBounds, type YearFilter } from "@/lib/finance-year"
+import { familyMonthlyFee } from "@/lib/payment-period"
 
 const months = ["Januari","Februari","Mars","April","Maj","Juni","Juli","Augusti","September","Oktober","November","December"]
 const yearOptions = financeYearOptions()
@@ -40,6 +44,8 @@ export default function IntakterPage() {
     const [deleting, setDeleting] = useState<any | null>(null)
     const [deleteLoading, setDeleteLoading] = useState(false)
     const [exporting, setExporting] = useState(false)
+    const [expectedAnnualMembership, setExpectedAnnualMembership] = useState(0)
+    const [memberFeeFamilyCount, setMemberFeeFamilyCount] = useState(0)
 
     const fetchItems = async () => {
         if (!supabase || !activeOrgId) return
@@ -55,7 +61,30 @@ export default function IntakterPage() {
         setLoading(false)
     }
 
+    const fetchExpectedMembership = async () => {
+        if (!supabase || !activeOrgId) return
+        const selectWithExit = 'make_namn, hustru_namn, make_manads_avgift, hustru_manads_avgift, uttrad_datum, barn(namn, manads_avgift)'
+        const selectBasic = 'make_namn, hustru_namn, make_manads_avgift, hustru_manads_avgift, barn(namn, manads_avgift)'
+        const first = await supabase
+            .from('familjer')
+            .select(selectWithExit)
+            .eq('organisation_id', activeOrgId)
+        let families = first.data
+        if (first.error && /uttrad_datum|schema cache|column/i.test(first.error.message)) {
+            const retry = await supabase
+                .from('familjer')
+                .select(selectBasic)
+                .eq('organisation_id', activeOrgId)
+            families = retry.data as typeof families
+        }
+        const active = (families ?? []).filter((f: { uttrad_datum?: string | null }) => !f.uttrad_datum)
+        const monthlyTotal = active.reduce((sum, family) => sum + familyMonthlyFee(family), 0)
+        setExpectedAnnualMembership(monthlyTotal * 12)
+        setMemberFeeFamilyCount(active.length)
+    }
+
     useEffect(() => { fetchItems() }, [selectedYear, selectedMonth, supabase, activeOrgId])
+    useEffect(() => { fetchExpectedMembership() }, [supabase, activeOrgId])
 
     const monthlySummary = items.reduce((acc: any, item: any) => {
         const m = item.manad
@@ -67,6 +96,21 @@ export default function IntakterPage() {
         acc[m].total          += item.total           ?? 0
         return acc
     }, {})
+
+    const categoryTotals = useMemo(() => {
+        return items.reduce(
+            (acc, item) => ({
+                medlems_avgift: acc.medlems_avgift + (Number(item.medlems_avgift) || 0),
+                gavor: acc.gavor + (Number(item.gavor) || 0),
+                ungdomar: acc.ungdomar + (Number(item.ungdomar) || 0),
+                annat: acc.annat + (Number(item.annat) || 0),
+                total: acc.total + (Number(item.total) || 0),
+            }),
+            { medlems_avgift: 0, gavor: 0, ungdomar: 0, annat: 0, total: 0 },
+        )
+    }, [items])
+
+    const membershipGap = expectedAnnualMembership - categoryTotals.medlems_avgift
 
     const incomeCategories = (item: any) => {
         const parts: { key: string; label: string; amount: number }[] = []
@@ -155,7 +199,11 @@ export default function IntakterPage() {
                             </button>
                         </>
                     )}
-                    <button onClick={fetchItems} disabled={loading} className="flex items-center gap-2 px-3 py-2 rounded-[10px] text-sm font-semibold border border-border hover:bg-secondary transition-colors">
+                    <button
+                        onClick={() => { fetchItems(); fetchExpectedMembership() }}
+                        disabled={loading}
+                        className="flex items-center gap-2 px-3 py-2 rounded-[10px] text-sm font-semibold border border-border hover:bg-secondary transition-colors"
+                    >
                         <RefreshCcw size={14} className={loading ? 'animate-spin' : ''} />
                     </button>
                     {canEditIncome && (
@@ -167,6 +215,105 @@ export default function IntakterPage() {
             </div>
 
             {!canEditIncome && <ReadOnlyBanner />}
+
+            <h2 className="text-sm font-semibold uppercase tracking-wider text-muted-foreground mb-3">
+                {t('page.income.dashboard')}
+            </h2>
+            <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-4 mb-4">
+                {[
+                    {
+                        label: t('page.income.expected_annual'),
+                        value: expectedAnnualMembership,
+                        sub: `${memberFeeFamilyCount} ${language === 'sv' ? 'familjer' : 'families'} · ${t('page.income.expected_annual_sub')}`,
+                        icon: Users,
+                        color: '#C9A84C',
+                        bg: '#FEF3C7',
+                    },
+                    {
+                        label: t('page.income.actual_membership'),
+                        value: categoryTotals.medlems_avgift,
+                        sub: t('page.income.actual_membership_sub'),
+                        icon: CircleDollarSign,
+                        color: '#2C7A4B',
+                        bg: '#D4EDDA',
+                    },
+                    {
+                        label: t('page.income.membership_gap'),
+                        value: membershipGap,
+                        sub: t('page.income.membership_gap_sub'),
+                        icon: Scale,
+                        color: membershipGap > 0 ? '#B45309' : membershipGap < 0 ? '#2C7A4B' : '#1A1A1A',
+                        bg: membershipGap > 0 ? '#FEF3C7' : membershipGap < 0 ? '#D4EDDA' : '#EDE8DF',
+                    },
+                ].map(card => {
+                    const Icon = card.icon
+                    return (
+                        <div key={card.label} className="stat-card card-lift">
+                            <div className="flex items-start justify-between">
+                                <div className="stat-label">{card.label}</div>
+                                <div className="w-9 h-9 rounded-xl flex items-center justify-center flex-shrink-0" style={{ background: card.bg }}>
+                                    <Icon size={18} style={{ color: card.color }} />
+                                </div>
+                            </div>
+                            <div className="stat-value" style={{ color: card.color }}>
+                                {loading ? <div className="h-8 w-32 bg-secondary rounded animate-pulse mt-2" /> : `${card.value.toLocaleString('sv-SE')} kr`}
+                            </div>
+                            <div className="stat-sub">{card.sub}</div>
+                        </div>
+                    )
+                })}
+            </div>
+
+            <h2 className="text-sm font-semibold uppercase tracking-wider text-muted-foreground mb-3">
+                {t('page.income.other_income')}
+            </h2>
+            <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4 mb-8">
+                {[
+                    {
+                        label: t('page.income.gifts'),
+                        value: categoryTotals.gavor,
+                        icon: Gift,
+                        color: '#2980B9',
+                        bg: '#DBEAFE',
+                    },
+                    {
+                        label: t('page.income.youth'),
+                        value: categoryTotals.ungdomar,
+                        icon: GraduationCap,
+                        color: '#6D28D9',
+                        bg: '#EDE9FE',
+                    },
+                    {
+                        label: t('page.income.other'),
+                        value: categoryTotals.annat,
+                        icon: CircleDollarSign,
+                        color: '#1A1A1A',
+                        bg: '#EDE8DF',
+                    },
+                    {
+                        label: t('page.income.total'),
+                        value: categoryTotals.total,
+                        icon: TrendingUp,
+                        color: '#2C7A4B',
+                        bg: '#D4EDDA',
+                    },
+                ].map(card => {
+                    const Icon = card.icon
+                    return (
+                        <div key={card.label} className="stat-card card-lift">
+                            <div className="flex items-start justify-between">
+                                <div className="stat-label">{card.label}</div>
+                                <div className="w-9 h-9 rounded-xl flex items-center justify-center flex-shrink-0" style={{ background: card.bg }}>
+                                    <Icon size={18} style={{ color: card.color }} />
+                                </div>
+                            </div>
+                            <div className="stat-value" style={{ color: card.color }}>
+                                {loading ? <div className="h-8 w-28 bg-secondary rounded animate-pulse mt-2" /> : `${card.value.toLocaleString('sv-SE')} kr`}
+                            </div>
+                        </div>
+                    )
+                })}
+            </div>
 
             <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
                 <div className="lg:col-span-2">
