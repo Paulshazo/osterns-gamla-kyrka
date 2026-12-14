@@ -2,7 +2,10 @@
 
 import { useEffect, useState, useMemo } from "react"
 import { createClient } from "@/utils/supabase/client"
-import { TrendingDown, Plus, RefreshCcw, FileSpreadsheet, FileText, X, Edit2, Trash2 } from "lucide-react"
+import {
+    TrendingDown, Plus, RefreshCcw, FileSpreadsheet, FileText, X, Edit2, Trash2,
+    Home, Coffee, Receipt, CircleDollarSign,
+} from "lucide-react"
 import { getISOWeek } from "date-fns"
 import { useLanguage } from "@/components/language-provider"
 import { exportToExcel, exportToPDF } from "@/lib/export"
@@ -80,6 +83,19 @@ export default function UtgifterPage() {
         acc[m].total   += item.total   ?? 0
         return acc
     }, {})
+
+    const categoryTotals = useMemo(() => {
+        return items.reduce(
+            (acc, item) => ({
+                hyra: acc.hyra + (Number(item.hyra) || 0),
+                frukost: acc.frukost + (Number(item.frukost) || 0),
+                rakning: acc.rakning + (Number(item.rakning) || 0),
+                annat: acc.annat + (Number(item.annat) || 0),
+                total: acc.total + (Number(item.total) || 0),
+            }),
+            { hyra: 0, frukost: 0, rakning: 0, annat: 0, total: 0 },
+        )
+    }, [items])
 
     const filteredItems = items.filter(item => {
         if (categoryFilter === 'all') return true
@@ -200,6 +216,64 @@ export default function UtgifterPage() {
             </div>
 
             {!canEditExpenses && <ReadOnlyBanner />}
+
+            <h2 className="text-sm font-semibold uppercase tracking-wider text-muted-foreground mb-3">
+                {t('page.expenses.dashboard')}
+            </h2>
+            <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-5 gap-4 mb-8">
+                {[
+                    {
+                        label: t('page.expenses.total'),
+                        value: categoryTotals.total,
+                        icon: TrendingDown,
+                        color: '#C0392B',
+                        bg: '#F8D7DA',
+                    },
+                    {
+                        label: t('page.expenses.rent'),
+                        value: categoryTotals.hyra,
+                        icon: Home,
+                        color: '#B45309',
+                        bg: '#FEF3C7',
+                    },
+                    {
+                        label: t('page.expenses.breakfast'),
+                        value: categoryTotals.frukost,
+                        icon: Coffee,
+                        color: '#2980B9',
+                        bg: '#DBEAFE',
+                    },
+                    {
+                        label: t('page.expenses.bills'),
+                        value: categoryTotals.rakning,
+                        icon: Receipt,
+                        color: '#6D28D9',
+                        bg: '#EDE9FE',
+                    },
+                    {
+                        label: t('page.expenses.other'),
+                        value: categoryTotals.annat,
+                        icon: CircleDollarSign,
+                        color: '#1A1A1A',
+                        bg: '#EDE8DF',
+                    },
+                ].map(card => {
+                    const Icon = card.icon
+                    return (
+                        <div key={card.label} className="stat-card card-lift">
+                            <div className="flex items-start justify-between">
+                                <div className="stat-label">{card.label}</div>
+                                <div className="w-9 h-9 rounded-xl flex items-center justify-center flex-shrink-0" style={{ background: card.bg }}>
+                                    <Icon size={18} style={{ color: card.color }} />
+                                </div>
+                            </div>
+                            <div className="stat-value" style={{ color: card.color }}>
+                                {loading ? <div className="h-8 w-28 bg-secondary rounded animate-pulse mt-2" /> : `${card.value.toLocaleString('sv-SE')} kr`}
+                            </div>
+                        </div>
+                    )
+                })}
+            </div>
 
             <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
                 <div className="lg:col-span-2">
